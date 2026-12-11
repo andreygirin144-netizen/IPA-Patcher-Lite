@@ -34,14 +34,14 @@ CONFIG = {
     'PORT': 8080,
     'MAX_FILE_SIZE': 5 * 1024 * 1024 * 1024,
     'ALLOWED_EXTENSIONS': {'.ipa', '.tipa', '.zip', '.deb', '.dylib'},
-    'RATE_LIMIT': 5,
+    'RATE_LIMIT': 60,
     'BAN_THRESHOLD': 5,
     'BAN_DURATION': 600,
     'SESSION_TIMEOUT': 300,
     'MAX_CONNECTIONS': 10,
 }
 
-VERSION = '1.2.0'
+VERSION = '1.2.1'
 CHUNK_SIZE = 1024 * 1024
 FILE_WRITE_BUFFER = 4 * 1024 * 1024
 
@@ -413,13 +413,22 @@ class SecureHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
 
         try:
             ip = self.client_address[0]
-
-            if not self.validate_request():
-                return
-
             parsed = urllib.parse.urlparse(self.path)
             clean_path = parsed.path
             params = urllib.parse.parse_qs(parsed.query)
+
+            if clean_path == '/favicon.ico':
+                if security.check_ban(ip):
+                    self.send_response(403)
+                else:
+                    self.send_response(204)
+                self.send_header('Connection', 'close')
+                self.end_headers()
+                self.close_connection = True
+                return
+
+            if not self.validate_request():
+                return
 
             if clean_path == '/api/verify':
                 token = params.get('token', [''])[0]
@@ -824,12 +833,33 @@ class SecureHTTPRequestHandler(http.server.BaseHTTPRequestHandler):
                     document.getElementById('btnRu').onclick = function() {{ applyLang('ru'); }};
                     applyLang(curLang);
 
+                    function fallbackCopyPin(onDone) {{
+                        try {{
+                            const ta = document.createElement('textarea');
+                            ta.value = TOKEN;
+                            ta.setAttribute('readonly', '');
+                            ta.style.position = 'fixed';
+                            ta.style.left = '-9999px';
+                            document.body.appendChild(ta);
+                            ta.select();
+                            ta.setSelectionRange(0, ta.value.length);
+                            const ok = document.execCommand('copy');
+                            document.body.removeChild(ta);
+                            if (ok && onDone) onDone();
+                        }} catch (e) {{}}
+                    }}
+
                     pinDisplay.onclick = function() {{
-                        navigator.clipboard.writeText(TOKEN).then(() => {{
-                            const orig = TOKEN;
-                            this.textContent = tr('wt_html_copied');
-                            setTimeout(() => {{ this.textContent = orig; }}, 1500);
-                        }});
+                        const orig = TOKEN;
+                        const showCopied = () => {{
+                            pinDisplay.textContent = tr('wt_html_copied');
+                            setTimeout(() => {{ pinDisplay.textContent = orig; }}, 1500);
+                        }};
+                        if (navigator.clipboard && window.isSecureContext) {{
+                            navigator.clipboard.writeText(TOKEN).then(showCopied).catch(() => fallbackCopyPin(showCopied));
+                        }} else {{
+                            fallbackCopyPin(showCopied);
+                        }}
                     }};
 
                     function isAllowed(filename) {{
