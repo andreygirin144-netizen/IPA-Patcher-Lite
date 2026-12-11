@@ -6,6 +6,9 @@ from core import (
     is_macho_binary, get_load_dylibs, inject_lc_load_dylib,
     get_macho_summary, safe_patch_dylib_path, weaken_load_dylib,
     get_rpaths, inject_rpath,
+    is_aslr_enabled, remove_aslr, has_code_signature, strip_code_signature,
+    adhoc_sign_binary,
+    LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_LOAD_UPWARD_DYLIB,
 )
 from hex_patcher import start_hex_patcher
 from i18n import t
@@ -107,6 +110,9 @@ def handle_macho_file(file_path: str) -> tuple:
         print(t("fe_mt_m6"))
         print(t("fe_mt_m7"))
         print(t("fe_mt_m8"))
+        print(t("fe_mt_m9"))
+        print(t("fe_mt_m10"))
+        print(t("fe_mt_m11"))
         print(t("fe_fa_act_0"))
         choice = ask_input(t("fe_select_action"), "0")
 
@@ -382,6 +388,20 @@ def handle_macho_file(file_path: str) -> tuple:
             else:
                 new_dep = ask_input(t("fe_mt_enter_full"), lib_name)
 
+            color_print(t("fe_mt_cmd_hdr"), 'cyan')
+            print(t("fe_mt_cmd_1"))
+            print(t("fe_mt_cmd_2"))
+            print(t("fe_mt_cmd_3"))
+            print(t("fe_mt_cmd_4"))
+            cmd_choice = ask_input(t("your_choice"), "1")
+            cmd_map = {
+                "1": LC_LOAD_DYLIB,
+                "2": LC_LOAD_WEAK_DYLIB,
+                "3": LC_REEXPORT_DYLIB,
+                "4": LC_LOAD_UPWARD_DYLIB,
+            }
+            selected_cmd = cmd_map.get(cmd_choice, LC_LOAD_DYLIB)
+
             color_print(t("fe_mt_new_dep", dep=new_dep), 'yellow')
 
             if not ask_yes_no(t("fe_mt_add_q"), default=True):
@@ -393,7 +413,7 @@ def handle_macho_file(file_path: str) -> tuple:
                 if not ask_yes_no(t("fe_bak_continue_q"), default=False):
                     continue
 
-            if inject_lc_load_dylib(file_path, new_dep):
+            if inject_lc_load_dylib(file_path, new_dep, cmd_type=selected_cmd):
                 if not is_valid_macho_binary(file_path):
                     color_print(t("fe_mt_corrupt_rb"), 'red')
                     if backup_info and rollback_after_failed_patch(file_path, backup_info.path):
@@ -425,6 +445,8 @@ def handle_macho_file(file_path: str) -> tuple:
                 print(t("fe_mt_deps_cnt", n=info.get('dylibs_count', 0)))
                 rpaths = info.get('rpaths', [])
                 print(t("fe_mt_rpaths_list", vals=', '.join(rpaths) if rpaths else t("fe_unknown")))
+                print(t("fe_mt_aslr_row", val=t("fe_yes") if info.get('has_aslr') else t("fe_no")))
+                print(t("fe_mt_sig_row", val=t("fe_yes") if info.get('has_signature') else t("fe_no")))
             except Exception as e:
                 color_print(t("fe_mt_info_err", err=e), 'red')
 
@@ -526,6 +548,96 @@ def handle_macho_file(file_path: str) -> tuple:
                 if backup_info:
                     cleanup_old_backups(file_path, keep_latest=True)
 
+        elif choice == "9":
+            if not is_aslr_enabled(file_path):
+                color_print(t("fe_mt_aslr_already"), 'green')
+                continue
+            if not ask_yes_no(t("fe_mt_aslr_q"), default=True):
+                continue
+            backup_info = backup_file(file_path)
+            if not backup_info:
+                color_print(t("fe_mt_bak_warn"), 'yellow')
+                if not ask_yes_no(t("fe_bak_continue_q"), default=False):
+                    continue
+            if remove_aslr(file_path):
+                if not is_valid_macho_binary(file_path):
+                    color_print(t("fe_mt_corrupt_rb"), 'red')
+                    if backup_info and rollback_after_failed_patch(file_path, backup_info.path):
+                        color_print(t("fe_mt_rb_ok"), 'green')
+                    else:
+                        color_print(t("fe_mt_rb_fail"), 'red')
+                    continue
+                color_print(t("fe_mt_aslr_ok"), 'green')
+                modified = True
+                changes_summary.append({
+                    'type': 'macho_path_change',
+                    'old': 'ASLR: ON (MH_PIE)',
+                    'new': 'ASLR: OFF'
+                })
+            else:
+                color_print(t("fe_mt_aslr_err"), 'red')
+            if backup_info:
+                cleanup_old_backups(file_path, keep_latest=True)
+
+        elif choice == "10":
+            if not has_code_signature(file_path):
+                color_print(t("fe_mt_sig_already"), 'green')
+                continue
+            if not ask_yes_no(t("fe_mt_sig_q"), default=True):
+                continue
+            backup_info = backup_file(file_path)
+            if not backup_info:
+                color_print(t("fe_mt_bak_warn"), 'yellow')
+                if not ask_yes_no(t("fe_bak_continue_q"), default=False):
+                    continue
+            if strip_code_signature(file_path):
+                if not is_valid_macho_binary(file_path):
+                    color_print(t("fe_mt_corrupt_rb"), 'red')
+                    if backup_info and rollback_after_failed_patch(file_path, backup_info.path):
+                        color_print(t("fe_mt_rb_ok"), 'green')
+                    else:
+                        color_print(t("fe_mt_rb_fail"), 'red')
+                    continue
+                color_print(t("fe_mt_sig_ok"), 'green')
+                modified = True
+                changes_summary.append({
+                    'type': 'macho_path_change',
+                    'old': 'LC_CODE_SIGNATURE',
+                    'new': 'STRIPPED'
+                })
+            else:
+                color_print(t("fe_mt_sig_err"), 'red')
+            if backup_info:
+                cleanup_old_backups(file_path, keep_latest=True)
+
+        elif choice == "11":
+            if not ask_yes_no(t("fe_mt_adhoc_q"), default=True):
+                continue
+            backup_info = backup_file(file_path)
+            if not backup_info:
+                color_print(t("fe_mt_bak_warn"), 'yellow')
+                if not ask_yes_no(t("fe_bak_continue_q"), default=False):
+                    continue
+            if adhoc_sign_binary(file_path, preserve_entitlements=True):
+                if not is_valid_macho_binary(file_path):
+                    color_print(t("fe_mt_corrupt_rb"), 'red')
+                    if backup_info and rollback_after_failed_patch(file_path, backup_info.path):
+                        color_print(t("fe_mt_rb_ok"), 'green')
+                    else:
+                        color_print(t("fe_mt_rb_fail"), 'red')
+                    continue
+                color_print(t("fe_mt_adhoc_ok"), 'green')
+                modified = True
+                changes_summary.append({
+                    'type': 'macho_path_change',
+                    'old': 'Signature',
+                    'new': 'Ad-Hoc Signed (SHA-256)'
+                })
+            else:
+                color_print(t("fe_mt_adhoc_err"), 'red')
+            if backup_info:
+                cleanup_old_backups(file_path, keep_latest=True)
+
         elif choice == "0":
             break
 
@@ -547,6 +659,8 @@ def get_file_info(file_path: str, file_name: str) -> None:
                 if archs:
                     print(t("fe_fi_archs", archs=', '.join(archs)))
                 print(t("fe_fi_deps", n=summary.get('dylibs_count', 0)))
+                print(t("fe_mt_aslr_row", val=t("fe_yes") if summary.get('has_aslr') else t("fe_no")))
+                print(t("fe_mt_sig_row", val=t("fe_yes") if summary.get('has_signature') else t("fe_no")))
             except Exception:
                 pass
         else:
