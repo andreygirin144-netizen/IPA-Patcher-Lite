@@ -30,6 +30,15 @@ def _get_columns(cursor, table_name):
     return [row[1] for row in cursor.fetchall()]
 
 
+def _table_has_rowid(cursor, table_name):
+    q_table = _quote_ident(table_name)
+    try:
+        cursor.execute(f"SELECT rowid FROM {q_table} LIMIT 1")
+        return True
+    except sqlite3.Error:
+        return False
+
+
 def _render_vertical_table(columns, rows, val_col_width=20):
     if not rows:
         return t("fe_sq_empty_tbl")
@@ -302,6 +311,7 @@ def _edit_table(conn, cursor, table_name, file_path):
         return False, conn, cursor
 
     q_table = _quote_ident(table_name)
+    has_rowid = _table_has_rowid(cursor, table_name)
     view_mode = "vertical"
     offset = 0
     table_modified = False
@@ -310,7 +320,10 @@ def _edit_table(conn, cursor, table_name, file_path):
         limit = 5 if view_mode == "vertical" else 25
 
         try:
-            query = f"SELECT rowid, * FROM {q_table} LIMIT ? OFFSET ?"
+            if has_rowid:
+                query = f"SELECT rowid, * FROM {q_table} LIMIT ? OFFSET ?"
+            else:
+                query = f"SELECT * FROM {q_table} LIMIT ? OFFSET ?"
             cursor.execute(query, (limit, offset))
             rows = cursor.fetchall()
 
@@ -332,7 +345,7 @@ def _edit_table(conn, cursor, table_name, file_path):
             formatted_rows = []
             for i, r in enumerate(rows, 1):
                 display_num = offset + i
-                data_values = list(r[1:])
+                data_values = list(r[1:]) if has_rowid else list(r)
                 formatted_rows.append([display_num] + data_values)
 
             if view_mode == "vertical":
@@ -345,7 +358,8 @@ def _edit_table(conn, cursor, table_name, file_path):
         has_next = (offset + limit < total_rows)
 
         print(t("fe_sq_menu_hdr"))
-        print(t("fe_sq_m1"))
+        if has_rowid:
+            print(t("fe_sq_m1"))
         print(t("fe_sq_mv"))
         print(t("fe_sq_m2"))
         if backups:
@@ -368,6 +382,7 @@ def _edit_table(conn, cursor, table_name, file_path):
             conn = sqlite3.connect(file_path)
             cursor = conn.cursor()
             cursor.execute("PRAGMA writable_schema = ON;")
+            has_rowid = _table_has_rowid(cursor, table_name)
             offset = 0
             continue
         elif action == "v":
@@ -379,6 +394,10 @@ def _edit_table(conn, cursor, table_name, file_path):
         elif action == "p" and offset > 0:
             offset = max(0, offset - limit)
         elif action == "1":
+            if not has_rowid:
+                color_print("[WARN] Read-only (VIEW / WITHOUT ROWID). Use option 2 (SQL).", 'yellow')
+                continue
+
             num_str = ask_input(t("fe_sq_rec_prompt"))
             if not num_str.isdigit():
                 color_print(t("fe_sq_rec_nan"), 'red')
