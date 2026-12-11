@@ -19,6 +19,8 @@ try:
 except ImportError:
     HAVE_TQDM = False
 
+_ZIP_STREAM_CHUNK = 1024 * 1024
+
 
 def get_user_tmp_dir():
     home = os.path.expanduser('~')
@@ -99,6 +101,30 @@ def _is_safe_zip_path(member_name, dest_dir):
     return real_target == real_dest or real_target.startswith(real_dest + os.sep)
 
 
+def _write_file_to_zip(zf, full_path, arcname, compress_type, compresslevel=6):
+    st = os.stat(full_path)
+    try:
+        dt = time.localtime(st.st_mtime)[:6]
+        if dt[0] < 1980:
+            dt = (1980, 1, 1, 0, 0, 0)
+    except Exception:
+        dt = (1980, 1, 1, 0, 0, 0)
+
+    info = zipfile.ZipInfo(arcname, date_time=dt)
+    info.external_attr = (st.st_mode & 0xFFFF) << 16
+    info.compress_type = compress_type
+    info.file_size = st.st_size
+
+    if hasattr(zf, 'compresslevel'):
+        zf.compresslevel = compresslevel
+
+    zip64_limit = getattr(zipfile, 'ZIP64_LIMIT', (1 << 31) - 1)
+    force_z64 = st.st_size >= zip64_limit
+
+    with open(full_path, 'rb') as fh, zf.open(info, 'w', force_zip64=force_z64) as dest:
+        shutil.copyfileobj(fh, dest, _ZIP_STREAM_CHUNK)
+
+
 def extract_ipa_with_progress(ipa_path, dest_dir, delay=0.0):
     with zipfile.ZipFile(ipa_path, 'r') as zf:
         files = zf.infolist()
@@ -122,14 +148,7 @@ def pack_ipa_with_progress(source_dir, output_path, delay=0.0):
     pb = ProgressBar(len(file_list), t("iu_packing"))
     with zipfile.ZipFile(output_path, 'w', zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
         for full, arcname in file_list:
-            info = zipfile.ZipInfo(arcname)
-            st = os.stat(full)
-            info.external_attr = (st.st_mode & 0xFFFF) << 16
-            info.compress_type = zipfile.ZIP_DEFLATED
-            if hasattr(info, '_compresslevel'):
-                info._compresslevel = 6
-            with open(full, 'rb') as fh:
-                zf.writestr(info, fh.read())
+            _write_file_to_zip(zf, full, arcname, zipfile.ZIP_DEFLATED, compresslevel=6)
             if delay > 0:
                 time.sleep(delay)
             pb.update()
@@ -150,21 +169,11 @@ def pack_ipa_with_compression(source_dir, output_path, compression=zipfile.ZIP_D
 
     with zipfile.ZipFile(output_path, 'w', compression, allowZip64=True) as zf:
         for full, arcname in file_list:
-            info = zipfile.ZipInfo(arcname)
-            st = os.stat(full)
-            info.external_attr = (st.st_mode & 0xFFFF) << 16
-
-            if compression == zipfile.ZIP_DEFLATED:
-                if arcname.lower().endswith(text_extensions):
-                    info._compresslevel = 9
-                else:
-                    info._compresslevel = compresslevel
-                info.compress_type = compression
+            if compression == zipfile.ZIP_DEFLATED and arcname.lower().endswith(text_extensions):
+                lvl = 9
             else:
-                info.compress_type = compression
-
-            with open(full, 'rb') as fh:
-                zf.writestr(info, fh.read())
+                lvl = compresslevel
+            _write_file_to_zip(zf, full, arcname, compression, compresslevel=lvl)
             if delay > 0:
                 time.sleep(delay)
             pb.update()
@@ -189,12 +198,7 @@ def pack_tipa_with_progress(source_dir, output_path, delay=0.0):
     pb = ProgressBar(len(file_list), t("iu_packing_tipa"))
     with zipfile.ZipFile(output_path, 'w', zipfile.ZIP_STORED, allowZip64=True) as zf:
         for full, arcname in file_list:
-            info = zipfile.ZipInfo(arcname)
-            st = os.stat(full)
-            info.external_attr = (st.st_mode & 0xFFFF) << 16
-            info.compress_type = zipfile.ZIP_STORED
-            with open(full, 'rb') as fh:
-                zf.writestr(info, fh.read())
+            _write_file_to_zip(zf, full, arcname, zipfile.ZIP_STORED, compresslevel=0)
             if delay > 0:
                 time.sleep(delay)
             pb.update()
@@ -391,28 +395,47 @@ def pick_ipa_file():
     return os.path.expanduser(path) if path else None
 
 
-def pick_tweak_file():
+def pick_tweak_files():
+    """Pick one or multiple tweak files (.dylib, .deb, .zip, .tar, .zst, etc.)."""
+    selected = []
+
     if PYTHONISTA and dialogs:
         try:
-            path = dialogs.pick_document(types=[
-                "public.item",
-                "public.data",
-                "public.archive",
-                "public.executable",
-                "com.apple.mach-o-binary"
-            ])
+            while True:
+                path = dialogs.pick_document(types=[
+                    "public.item",
+                    "public.data",
+                    "public.archive",
+                    "public.executable",
+                    "com.apple.mach-o-binary"
+                ])
+                if path and path not in selected:
+                    selected.append(path)
+                    try:
+                        ans = dialogs.alert("Tweak Selected", os.path.basename(path), "Add More", "Done", hide_cancel_button=True)
+                        if ans != 1:
+                            break
+                    except Exception:
+                        break
+                else:
+                    break
+            if selected:
+                return selected
         except Exception:
-            path = None
-        if path:
-            return path
+            pass
 
     user_tmp = get_user_tmp_dir()
     found = smart_find_in_tmp(['dylib', 'zip', 'deb', 'tar', 'lzma', 'xz', 'gz', 'tgz', 'zst'])
     if found:
         print(t("iu_avail_tweak", dir=user_tmp))
         for i, (name, full) in enumerate(found, 1):
-            print(f"  {i}) {name} [{os.path.basename(os.path.dirname(full))}]")
+            try:
+                sz_str = f" ({os.path.getsize(full) / (1024*1024):.1f} MB)"
+            except Exception:
+                sz_str = ""
+            print(f"  {i:>3}) {name}{sz_str} [{os.path.basename(os.path.dirname(full))}]")
         print(t("iu_manual_0"))
+        print(t("iu_multi_hint"))
 
         try:
             import termios
@@ -426,14 +449,16 @@ def pick_tweak_file():
                 ch = input(prompt).strip()
                 if not ch:
                     if len(found) == 1:
-                        return found[0][1]
+                        return [found[0][1]]
                     print(t("iu_pick_multi"))
                     continue
                 if ch == '0':
                     break
-                num = int(ch)
-                if 1 <= num <= len(found):
-                    return found[num - 1][1]
+
+                from file_explorer.macho_tools import parse_number_input
+                indices = parse_number_input(ch, len(found))
+                if indices:
+                    return [found[idx][1] for idx in indices]
                 print(t("iu_bad_num_range", max=len(found)))
             except ValueError:
                 print(t("iu_enter_int"))
@@ -447,12 +472,28 @@ def pick_tweak_file():
     except Exception:
         pass
 
-    path = input(t("iu_in_tweak")).strip().strip('"')
-    if path and path.isdigit() and found:
-        idx = int(path) - 1
-        if 0 <= idx < len(found):
-            return found[idx][1]
-    return os.path.expanduser(path) if path else None
+    raw_input_paths = input(t("iu_in_tweak")).strip().strip('"')
+    if not raw_input_paths:
+        return []
+
+    res = []
+    for chunk in raw_input_paths.split():
+        clean = chunk.strip().strip('"').strip("'")
+        if clean.isdigit() and found:
+            idx = int(clean) - 1
+            if 0 <= idx < len(found):
+                res.append(found[idx][1])
+                continue
+        exp = os.path.expanduser(clean)
+        if os.path.isfile(exp):
+            res.append(exp)
+    return res
+
+
+def pick_tweak_file():
+    """Backwards-compatible wrapper returning a single tweak path or None."""
+    files = pick_tweak_files()
+    return files[0] if files else None
 
 
 def pick_substrate_file():
