@@ -12,7 +12,12 @@ try:
 except ImportError:
     HAVE_CONSOLE = False
 
-DOCS_DIR = os.path.expanduser('~/Documents')
+_HOME = os.path.expanduser('~')
+if os.path.basename(_HOME).lower() == 'documents':
+    DOCS_DIR = _HOME
+else:
+    DOCS_DIR = os.path.join(_HOME, 'Documents')
+
 WORKSPACE_DIR = os.path.join(DOCS_DIR, 'IPA_Workspace')
 
 LOGS_DIR = os.path.join(WORKSPACE_DIR, 'Logs_patcher')
