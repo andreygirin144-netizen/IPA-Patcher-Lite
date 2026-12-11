@@ -12,7 +12,14 @@ import datetime
 import argparse
 
 from i18n import init_i18n, set_lang, get_lang, t
-from core.constants import UNWANTED_DIRS, VERSION
+from core.constants import (
+    UNWANTED_DIRS,
+    VERSION,
+    LC_LOAD_DYLIB,
+    LC_LOAD_WEAK_DYLIB,
+    LC_REEXPORT_DYLIB,
+    LC_LOAD_UPWARD_DYLIB,
+)
 from core.ipa_utils import (
     pick_ipa_file,
     get_platform_temp_dir,
@@ -24,6 +31,7 @@ from core.ipa_utils import (
     pick_icon_file,
     pick_substrate_file,
     pick_tweak_file,
+    pick_tweak_files,
     is_tipa_file,
     extract_tipa_with_progress,
     pack_tipa_with_progress,
@@ -40,8 +48,21 @@ from core.plist_editor import (
     cleanup_info_plist_backup,
 )
 from core.signature import clean_signature_files, sign_app_bundle_with_path, open_tipa_with_trollstore, merge_tipa_entitlements
-from core.macho import is_ipa_encrypted, is_macho_binary, get_main_executable, is_fat_binary, list_all_archs, thin_binary_to_arm64, get_macho_summary
-from core.tweak_injector import inject_tweaks, check_header_space, count_modules_in_tweak
+from core.macho import (
+    is_ipa_encrypted,
+    is_macho_binary,
+    get_main_executable,
+    is_fat_binary,
+    list_all_archs,
+    thin_binary_to_arm64,
+    get_macho_summary,
+    is_aslr_enabled,
+    remove_aslr,
+    has_code_signature,
+    strip_code_signature,
+    adhoc_sign_binary,
+)
+from core.tweak_injector import inject_tweaks, list_app_extensions, check_header_space, count_modules_in_tweak
 from core.tweak_remover import analyze_injected_tweaks, remove_tweaks_deep
 from core.entitlements import generate_custom_entitlements
 from core.advanced_patches import apply_advanced_patches, check_patch_availability
@@ -445,6 +466,7 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
         print(t("menu_18", lang=cur_lang_display))
         print(t("menu_19", fmt=fmt_display))
         print(t("menu_20"))
+        print(t("menu_21"))
         print(t("menu_0"))
         color_print("=" * 49, 'yellow')
         choice = ask_input(t("your_choice"), "9")
@@ -632,27 +654,35 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                 color_print(t("tweak_decrypted"), 'green')
 
             color_print(t("tweak_pick"), 'blue')
-            tweak_path = pick_tweak_file()
-            if not tweak_path:
+            tweak_paths = pick_tweak_files()
+            if not tweak_paths:
                 color_print(t("file_not_selected"), 'red')
                 continue
 
-            if tweak_path.endswith('.dylib'):
-                try:
-                    with open(tweak_path, 'rb') as f:
-                        magic = f.read(4)
-                    valid_magic = (
-                        b'\xcf\xfa\xed\xfe',
-                        b'\xfe\xed\xfa\xcf',
-                        b'\xca\xfe\xba\xbe',
-                        b'\xbe\xba\xfe\xca'
-                    )
-                    if magic not in valid_magic:
-                        color_print(t("tweak_bad_macho"), 'yellow')
-                        if not ask_yes_no(t("tweak_risk_q"), default=False):
-                            continue
-                except Exception:
-                    pass
+            valid_tweak_paths = []
+            for tp in tweak_paths:
+                if tp.endswith('.dylib'):
+                    try:
+                        with open(tp, 'rb') as f:
+                            magic = f.read(4)
+                        valid_magic = (
+                            b'\xcf\xfa\xed\xfe',
+                            b'\xfe\xed\xfa\xcf',
+                            b'\xca\xfe\xba\xbe',
+                            b'\xbe\xba\xfe\xca'
+                        )
+                        if magic not in valid_magic:
+                            color_print(f"{t('tweak_bad_macho')} ({os.path.basename(tp)})", 'yellow')
+                            if not ask_yes_no(t("tweak_risk_q"), default=False):
+                                continue
+                    except Exception:
+                        pass
+                valid_tweak_paths.append(tp)
+
+            tweak_paths = valid_tweak_paths
+            if not tweak_paths:
+                color_print(t("file_not_selected"), 'red')
+                continue
 
             color_print(t("path_current"), 'cyan')
             if use_rpath:
@@ -691,7 +721,41 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                 use_rpath = False
                 use_loader_path = False
 
-            module_count = count_modules_in_tweak(tweak_path)
+            color_print(t("tweak_cmd_hdr"), 'cyan')
+            print(t("tweak_cmd_1"))
+            print(t("tweak_cmd_2"))
+            print(t("tweak_cmd_3"))
+            print(t("tweak_cmd_4"))
+            cmd_choice = ask_input(t("your_choice"), "1")
+            cmd_map = {
+                "1": LC_LOAD_DYLIB,
+                "2": LC_LOAD_WEAK_DYLIB,
+                "3": LC_REEXPORT_DYLIB,
+                "4": LC_LOAD_UPWARD_DYLIB,
+            }
+            selected_cmd_type = cmd_map.get(cmd_choice, LC_LOAD_DYLIB)
+
+            target_extensions = None
+            extensions = list_app_extensions(app_dir)
+            if extensions:
+                color_print(t("tweak_ext_hdr", count=len(extensions)), 'cyan')
+                print(t("tweak_ext_main_only"))
+                print(t("tweak_ext_all"))
+                print(t("tweak_ext_pick"))
+                ext_mode = ask_input(t("your_choice"), "1")
+                if ext_mode == "1":
+                    target_extensions = []
+                elif ext_mode == "3":
+                    for i, ext_name in enumerate(extensions, 1):
+                        print(f"  {i}) {ext_name}")
+                    sel_str = ask_input(t("fe_mt_enter_nums"), "0")
+                    from file_explorer.macho_tools import parse_number_input
+                    idxs = parse_number_input(sel_str, len(extensions))
+                    target_extensions = [extensions[i] for i in idxs]
+                else:
+                    target_extensions = None
+
+            module_count = count_modules_in_tweak(tweak_paths)
             color_print(t("tweak_modules_found", count=module_count), 'blue')
 
             color_print(t("tweak_header_check"), 'blue')
@@ -738,12 +802,14 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
             enable_sub = (substrate_mode != 'none')
             ok, msg = inject_tweaks(
                 app_dir,
-                tweak_path,
+                tweak_paths,
                 plist_data,
                 script_dir,
                 enable_substrate=enable_sub,
                 use_rpath=use_rpath,
                 use_loader_path=use_loader_path,
+                cmd_type=selected_cmd_type,
+                target_extensions=target_extensions,
             )
             if ok:
                 tweak_injected = True
@@ -957,7 +1023,12 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                         real_changes[key] = value
                 elif key in ['version_deep', 'bundle_deep', 'version_old', 'bundle_old']:
                     continue
-                elif key in ['icon', 'tweak', 'entitlements', 'advanced_patched', 'thinned', 'file_support', 'custom_edit', 'file_manager_changes', 'restored_backups', 'name_loc_count', 'tweaks_removed']:
+                elif key in [
+                    'icon', 'tweak', 'entitlements', 'advanced_patched', 'thinned',
+                    'file_support', 'custom_edit', 'file_manager_changes',
+                    'restored_backups', 'name_loc_count', 'tweaks_removed',
+                    'aslr_removed', 'sig_stripped', 'adhoc_signed',
+                ]:
                     if value:
                         real_changes[key] = value
                 elif key in ('substrate_mode', 'target_format'):
@@ -1011,7 +1082,23 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
 
             real_changes = filtered_changes
 
-            if modified or icon_replaced or tweak_injected or ("custom_edit" in real_changes) or ("entitlements" in real_changes) or ("advanced_patched" in real_changes) or hex_patcher_used or ("file_manager_changes" in real_changes) or deep_version_mode or deep_bundle_mode or ("target_format" in real_changes) or ("tweaks_removed" in real_changes):
+            if (
+                modified
+                or icon_replaced
+                or tweak_injected
+                or ("custom_edit" in real_changes)
+                or ("entitlements" in real_changes)
+                or ("advanced_patched" in real_changes)
+                or hex_patcher_used
+                or ("file_manager_changes" in real_changes)
+                or deep_version_mode
+                or deep_bundle_mode
+                or ("target_format" in real_changes)
+                or ("tweaks_removed" in real_changes)
+                or ("aslr_removed" in real_changes)
+                or ("sig_stripped" in real_changes)
+                or ("adhoc_signed" in real_changes)
+            ):
 
                 color_print(t("sum_title"), 'cyan')
                 has_changes = False
@@ -1091,6 +1178,15 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                     has_changes = True
                 if "thinned" in real_changes:
                     color_print(t("sum_thinned"), 'green')
+                    has_changes = True
+                if "aslr_removed" in real_changes:
+                    color_print(t("sum_aslr_rm"), 'green')
+                    has_changes = True
+                if "sig_stripped" in real_changes:
+                    color_print(t("sum_sig_strip"), 'green')
+                    has_changes = True
+                if "adhoc_signed" in real_changes:
+                    color_print(t("sum_adhoc"), 'green')
                     has_changes = True
                 if "restored_backups" in real_changes:
                     color_print(t("sum_restored"), 'green')
@@ -1854,6 +1950,93 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
             modified = True
             changes["tweaks_removed"] = changes.get("tweaks_removed", 0) + len(chosen_ids)
 
+        elif choice == "21":
+            main_exec = get_main_executable(app_dir, plist_data)
+            if not main_exec or not is_macho_binary(main_exec):
+                color_print(t("thin_no_exec"), 'red')
+                continue
+
+            aslr_on = is_aslr_enabled(main_exec)
+            sig_on = has_code_signature(main_exec)
+
+            color_print(t("mo_hdr", name=os.path.basename(main_exec)), 'cyan')
+            print(t("mo_aslr_status", val=t("yes") if aslr_on else t("no")))
+            print(t("mo_sig_status", val=t("yes") if sig_on else t("no")))
+            print("")
+            print(t("mo_m1"))
+            print(t("mo_m2"))
+            print(t("mo_m3"))
+            print(t("mo_m4"))
+            print(t("fe_back_0"))
+
+            mo_choice = ask_input(t("your_choice"), "0")
+            if mo_choice == "0":
+                continue
+
+            os.makedirs(BACKUP_DIR, exist_ok=True)
+            bak_path = os.path.join(BACKUP_DIR, f"{os.path.basename(main_exec)}.bak_macho")
+            if not os.path.exists(bak_path):
+                try:
+                    shutil.copy2(main_exec, bak_path)
+                except Exception:
+                    pass
+
+            if mo_choice in ("1", "3"):
+                if not aslr_on:
+                    color_print(t("mo_aslr_already"), 'yellow')
+                elif remove_aslr(main_exec):
+                    color_print(t("mo_aslr_ok"), 'green')
+                    modified = True
+                    changes["aslr_removed"] = True
+                else:
+                    color_print(t("mo_aslr_err"), 'red')
+
+            if mo_choice in ("2", "3"):
+                if not sig_on:
+                    color_print(t("mo_sig_already"), 'yellow')
+                elif strip_code_signature(main_exec):
+                    color_print(t("mo_sig_ok"), 'green')
+                    modified = True
+                    changes["sig_stripped"] = True
+                else:
+                    color_print(t("mo_sig_err"), 'red')
+
+            if mo_choice == "4":
+                ent_data = None
+                ent_path = os.path.join(app_dir, "entitlements.plist")
+                if os.path.isfile(ent_path):
+                    try:
+                        with open(ent_path, "rb") as ef:
+                            loaded_ent = plistlib.load(ef)
+                        if isinstance(loaded_ent, dict):
+                            ent_data = loaded_ent
+                            color_print(t("mo_adhoc_using_ent"), 'blue')
+                    except Exception:
+                        pass
+
+                bundle_ident = plist_data.get("CFBundleIdentifier") or os.path.basename(main_exec)
+                if adhoc_sign_binary(main_exec, identifier=bundle_ident, entitlements_data=ent_data, preserve_entitlements=True):
+                    color_print(t("mo_adhoc_ok", name=os.path.basename(main_exec)), 'green')
+                    modified = True
+                    changes["adhoc_signed"] = True
+
+                    if ask_yes_no(t("mo_adhoc_all_q"), default=False):
+                        signed_extra = 0
+                        main_real = os.path.realpath(main_exec)
+                        for root, _, files in os.walk(app_dir):
+                            for fn in files:
+                                if fn.startswith("._"):
+                                    continue
+                                fp = os.path.join(root, fn)
+                                if os.path.realpath(fp) == main_real:
+                                    continue
+                                if os.path.isfile(fp) and is_macho_binary(fp):
+                                    if adhoc_sign_binary(fp, preserve_entitlements=True):
+                                        signed_extra += 1
+                        color_print(t("mo_adhoc_extra_ok", count=signed_extra), 'green')
+                else:
+                    color_print(t("mo_adhoc_err"), 'red')
+
         elif choice == "0":
             if modified:
                 color_print(t("exit_summary"), 'cyan')
@@ -1890,8 +2073,14 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                     color_print(t("sum_hex"), 'green')
                 if "file_manager_changes" in changes:
                     color_print(t("sum_fm"), 'green')
-                if "thinned" in real_changes if False else "thinned" in changes:
+                if "thinned" in changes:
                     color_print(t("sum_thinned"), 'green')
+                if "aslr_removed" in changes:
+                    color_print(t("sum_aslr_rm"), 'green')
+                if "sig_stripped" in changes:
+                    color_print(t("sum_sig_strip"), 'green')
+                if "adhoc_signed" in changes:
+                    color_print(t("sum_adhoc"), 'green')
                 if "restored_backups" in changes:
                     color_print(t("sum_restored"), 'green')
                 color_print("=" * 49, 'cyan')
@@ -2104,6 +2293,39 @@ def main():
         cleanup_backups(app_dir)
 
         if is_tipa:
+            if ask_yes_no(t("tipa_auto_adhoc_q"), default=True):
+                ent_data = None
+                ent_path = os.path.join(app_dir, "entitlements.plist")
+                if os.path.isfile(ent_path):
+                    try:
+                        with open(ent_path, "rb") as ef:
+                            loaded_ent = plistlib.load(ef)
+                        if isinstance(loaded_ent, dict):
+                            ent_data = loaded_ent
+                    except Exception:
+                        pass
+
+                signed_cnt = 0
+                main_exec = get_main_executable(app_dir, updated_plist)
+                main_real = os.path.realpath(main_exec) if main_exec and os.path.isfile(main_exec) else None
+                if main_exec and is_macho_binary(main_exec):
+                    bundle_ident = new_bundle_id or os.path.basename(main_exec)
+                    if adhoc_sign_binary(main_exec, identifier=bundle_ident, entitlements_data=ent_data, preserve_entitlements=True):
+                        signed_cnt += 1
+
+                for root, _, files in os.walk(app_dir):
+                    for fn in files:
+                        if fn.startswith("._"):
+                            continue
+                        fp = os.path.join(root, fn)
+                        if main_real and os.path.realpath(fp) == main_real:
+                            continue
+                        if os.path.isfile(fp) and is_macho_binary(fp):
+                            if adhoc_sign_binary(fp, preserve_entitlements=True):
+                                signed_cnt += 1
+
+                color_print(t("tipa_auto_adhoc_ok", count=signed_cnt), 'green')
+
             color_print(t("pack_tipa_info"), 'yellow')
             pack_tipa_with_progress(temp_dir, output_path, delay=delay)
         else:
