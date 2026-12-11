@@ -23,6 +23,8 @@ from .constants import (
     FAT_CIGAM,
     FAT_MAGIC_64,
     FAT_CIGAM_64,
+    LC_LOAD_DYLIB,
+    LC_LOAD_WEAK_DYLIB,
 )
 from .macho import (
     get_main_executable,
@@ -771,6 +773,19 @@ def clean_deb_artifacts(extracted_root):
                 log_message(f"Failed to remove {path}: {e}", 'WARN')
 
 
+def list_app_extensions(app_dir):
+    plugins_dir = os.path.join(app_dir, 'PlugIns')
+    if not os.path.isdir(plugins_dir):
+        return []
+    result = []
+    for item in sorted(os.listdir(plugins_dir)):
+        if item.endswith('.appex'):
+            appex_plist_path = os.path.join(plugins_dir, item, 'Info.plist')
+            if os.path.isfile(appex_plist_path):
+                result.append(item)
+    return result
+
+
 def _get_load_prefixes(use_rpath=False, use_loader_path=False):
     if use_rpath:
         return "@rpath/", "@rpath/", "@rpath/"
@@ -789,6 +804,7 @@ def inject_into_executable(
     enable_substrate=True,
     use_rpath=False,
     use_loader_path=False,
+    cmd_type=LC_LOAD_DYLIB,
 ):
     if not executable_path or not os.path.isfile(executable_path):
         return 0, []
@@ -822,7 +838,7 @@ def inject_into_executable(
 
     for name, path in copied_dylibs:
         load_path = f"{fw_prefix}{name}"
-        if inject_lc_load_dylib(executable_path, load_path):
+        if inject_lc_load_dylib(executable_path, load_path, cmd_type=cmd_type):
             color_print(f"[INFO] Injected .dylib: {load_path}", 'green')
             count += 1
             injected_names.append(name)
@@ -830,7 +846,7 @@ def inject_into_executable(
     for name, path in copied_frameworks:
         framework_name = name.replace('.framework', '')
         load_path = f"{fw_prefix}{name}/{framework_name}"
-        if inject_lc_load_dylib(executable_path, load_path):
+        if inject_lc_load_dylib(executable_path, load_path, cmd_type=cmd_type):
             color_print(f"[INFO] Injected framework: {load_path}", 'green')
             count += 1
             injected_names.append(name)
@@ -839,7 +855,8 @@ def inject_into_executable(
         substrate_path = os.path.join(app_dir, 'sb.dylib')
         if os.path.exists(substrate_path):
             load_path = f"{sub_prefix}sb.dylib"
-            if inject_lc_load_dylib(executable_path, load_path):
+            sub_cmd = LC_LOAD_WEAK_DYLIB if cmd_type == LC_LOAD_WEAK_DYLIB else LC_LOAD_DYLIB
+            if inject_lc_load_dylib(executable_path, load_path, cmd_type=sub_cmd):
                 color_print(f"[INFO] Added substrate: {load_path}", 'green')
                 count += 1
 
@@ -848,13 +865,25 @@ def inject_into_executable(
 
 def inject_tweaks(
     app_dir,
-    tweak_path,
+    tweak_input,
     plist_data,
     script_dir,
     enable_substrate=True,
     use_rpath=False,
     use_loader_path=False,
+    cmd_type=LC_LOAD_DYLIB,
+    target_extensions=None,
 ):
+    """Inject single tweak or a list of tweaks into app_dir and target extensions."""
+    if isinstance(tweak_input, (list, tuple)):
+        tweak_paths = list(tweak_input)
+    else:
+        tweak_paths = [tweak_input]
+
+    tweak_paths = [p for p in tweak_paths if p and os.path.exists(p)]
+    if not tweak_paths:
+        return False, "No valid tweak files provided"
+
     frameworks_dir = os.path.join(app_dir, 'Frameworks')
     os.makedirs(frameworks_dir, exist_ok=True)
 
@@ -863,45 +892,46 @@ def inject_tweaks(
     total_successfully_injected = []
     all_injected_items = []
 
-    if tweak_path.endswith('.dylib'):
-        if not os.path.isfile(tweak_path):
-            return False, f"File not found: {tweak_path}"
+    for tweak_path in tweak_paths:
+        color_print(f"\n[INFO] Processing tweak package: {os.path.basename(tweak_path)}", 'cyan')
+        if tweak_path.endswith('.dylib'):
+            is_valid, msg = verify_dylib_headers(tweak_path)
+            if not is_valid:
+                color_print(f"  [WARN] Skipping invalid dylib {os.path.basename(tweak_path)}: {msg}", 'yellow')
+                continue
 
-        is_valid, msg = verify_dylib_headers(tweak_path)
-        if not is_valid:
-            return False, f"Invalid dylib: {msg}"
+            name = os.path.basename(tweak_path)
+            dst = os.path.join(frameworks_dir, name)
+            if not os.path.exists(dst):
+                shutil.copy2(tweak_path, dst)
+                set_executable_permissions(dst)
+                patch_tweak_substrate_dependencies(dst)
+                copied_dylibs.append((name, dst))
+                color_print(f"Copied .dylib: {name}", 'hotpink')
+        else:
+            temp_dir = tempfile.mkdtemp(prefix="tweak_extract_")
+            try:
+                safe_extract_archive(tweak_path, temp_dir)
 
-        name = os.path.basename(tweak_path)
-        dst = os.path.join(frameworks_dir, name)
-        shutil.copy2(tweak_path, dst)
-        set_executable_permissions(dst)
-        patch_tweak_substrate_dependencies(dst)
-        copied_dylibs.append((name, dst))
-        color_print(f"Copied .dylib: {name}", 'hotpink')
-    else:
-        temp_dir = tempfile.mkdtemp(prefix="tweak_extract_")
-        try:
-            safe_extract_archive(tweak_path, temp_dir)
+                extracted_root = temp_dir
+                items = os.listdir(temp_dir)
+                if len(items) == 1 and os.path.isdir(os.path.join(temp_dir, items[0])):
+                    extracted_root = os.path.join(temp_dir, items[0])
 
-            extracted_root = temp_dir
-            items = os.listdir(temp_dir)
-            if len(items) == 1 and os.path.isdir(os.path.join(temp_dir, items[0])):
-                extracted_root = os.path.join(temp_dir, items[0])
+                if tweak_path.endswith('.deb'):
+                    deps = parse_deb_control(tweak_path)
+                    if deps:
+                        color_print(f"[INFO] Found {len(deps)} dependencies in DEBIAN/control", 'cyan')
+                else:
+                    deps = []
 
-            if tweak_path.endswith('.deb'):
-                deps = parse_deb_control(tweak_path)
-                if deps:
-                    color_print(f"[INFO] Found {len(deps)} dependencies in DEBIAN/control", 'cyan')
+                copy_all_tweak_components(
+                    extracted_root,
+                    frameworks_dir,
+                    copied_dylibs,
+                    copied_frameworks
+                )
 
-            copy_all_tweak_components(
-                extracted_root,
-                frameworks_dir,
-                copied_dylibs,
-                copied_frameworks
-            )
-
-            if tweak_path.endswith('.deb'):
-                deps = parse_deb_control(tweak_path)
                 if deps:
                     resolved = resolve_dependencies(
                         deps, extracted_root, frameworks_dir,
@@ -909,11 +939,24 @@ def inject_tweaks(
                     )
                     if resolved:
                         color_print(f"[INFO] Resolved {len(resolved)} dependencies", 'green')
+            finally:
+                shutil.rmtree(temp_dir, ignore_errors=True)
 
-            if tweak_path.endswith('.deb'):
-                clean_deb_artifacts(extracted_root)
-        finally:
-            shutil.rmtree(temp_dir, ignore_errors=True)
+    seen_dylibs = set()
+    dedup_dylibs = []
+    for name, path in copied_dylibs:
+        if name not in seen_dylibs:
+            seen_dylibs.add(name)
+            dedup_dylibs.append((name, path))
+    copied_dylibs = dedup_dylibs
+
+    seen_fws = set()
+    dedup_fws = []
+    for name, path in copied_frameworks:
+        if name not in seen_fws:
+            seen_fws.add(name)
+            dedup_fws.append((name, path))
+    copied_frameworks = dedup_fws
 
     if not copied_dylibs and not copied_frameworks:
         return False, "No modules found to inject"
@@ -964,6 +1007,7 @@ def inject_tweaks(
                 enable_substrate=enable_substrate,
                 use_rpath=use_rpath,
                 use_loader_path=use_loader_path,
+                cmd_type=cmd_type,
             )
             if count > 0:
                 total_successfully_injected.append({
@@ -973,9 +1017,12 @@ def inject_tweaks(
                 all_injected_items.extend(items)
 
         plugins_dir = os.path.join(app_dir, 'PlugIns')
-        if os.path.isdir(plugins_dir):
-            for item in os.listdir(plugins_dir):
+        if os.path.isdir(plugins_dir) and (target_extensions is None or len(target_extensions) > 0):
+            allowed_ext_set = set(target_extensions) if target_extensions is not None else None
+            for item in sorted(os.listdir(plugins_dir)):
                 if not item.endswith('.appex'):
+                    continue
+                if allowed_ext_set is not None and item not in allowed_ext_set:
                     continue
 
                 appex_dir = os.path.join(plugins_dir, item)
@@ -1014,6 +1061,20 @@ def inject_tweaks(
                             except Exception:
                                 pass
 
+                    appex_substrate = os.path.join(appex_dir, 'sb.dylib')
+                    if enable_substrate:
+                        if os.path.exists(substrate_path):
+                            try:
+                                shutil.copy2(substrate_path, appex_substrate)
+                                set_executable_permissions(appex_substrate)
+                            except Exception:
+                                pass
+                    elif os.path.exists(appex_substrate):
+                        try:
+                            os.remove(appex_substrate)
+                        except Exception:
+                            pass
+
                     count, ext_items = inject_into_executable(
                         appex_executable, appex_dir,
                         copied_dylibs, copied_frameworks,
@@ -1021,6 +1082,7 @@ def inject_tweaks(
                         enable_substrate=enable_substrate,
                         use_rpath=use_rpath,
                         use_loader_path=use_loader_path,
+                        cmd_type=cmd_type,
                     )
                     if count > 0:
                         total_successfully_injected.append({
@@ -1052,7 +1114,11 @@ def inject_tweaks(
         return False, str(e)
 
 
-def count_modules_in_tweak(tweak_path):
+def count_modules_in_tweak(tweak_input):
+    if isinstance(tweak_input, (list, tuple)):
+        return sum(count_modules_in_tweak(p) for p in tweak_input)
+
+    tweak_path = str(tweak_input)
     if tweak_path.endswith('.dylib'):
         return 1
     temp_dir = tempfile.mkdtemp(prefix="tweak_count_")
@@ -1084,6 +1150,7 @@ __all__ = [
     'detect_tweak_type',
     'copy_all_tweak_components',
     'inject_tweaks',
+    'list_app_extensions',
     'count_modules_in_tweak',
     'is_ios',
     'reset_ios_cache',
