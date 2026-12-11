@@ -2,10 +2,16 @@
 import struct
 import os
 import plistlib
+import hashlib
 from .constants import (
     MH_MAGIC_64, MH_CIGAM_64, MH_MAGIC_32, MH_CIGAM_32,
     FAT_MAGIC, FAT_CIGAM, LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_RPATH,
-    LC_CODE_SIGNATURE, LC_REEXPORT_DYLIB, LC_LOAD_UPWARD_DYLIB
+    LC_CODE_SIGNATURE, LC_REEXPORT_DYLIB, LC_LOAD_UPWARD_DYLIB,
+    MH_PIE, LC_SEGMENT, LC_SEGMENT_64, LC_SYMTAB, LC_DYSYMTAB,
+    LC_DYLD_INFO, LC_DYLD_INFO_ONLY, LC_FUNCTION_STARTS, LC_DATA_IN_CODE,
+    LC_SEGMENT_SPLIT_INFO, LC_LINKER_OPTIMIZATION_HINT,
+    LC_DYLD_EXPORTS_TRIE, LC_DYLD_CHAINED_FIXUPS,
+    LC_VERSION_MIN_IPHONEOS, LC_BUILD_VERSION,
 )
 from utils import log_message
 
@@ -18,7 +24,17 @@ ARM64E_SUBTYPE = 2
 X86_64_CPUTYPE = 0x01000007
 
 CS_MAGIC_SUPERBLOB = 0xFADE0CC0
+CS_MAGIC_CODEDIRECTORY = 0xFADE0C02
+CS_MAGIC_REQUIREMENTS = 0xFADE0C01
 CS_MAGIC_ENTITLEMENT = 0xFADE7171
+CS_MAGIC_DER_ENTITLEMENT = 0xFADE7172
+
+_DYLIB_LOAD_CMDS = (
+    LC_LOAD_DYLIB,
+    LC_LOAD_WEAK_DYLIB,
+    LC_REEXPORT_DYLIB,
+    LC_LOAD_UPWARD_DYLIB,
+)
 
 
 def is_arm64_slice(cputype, cpusubtype):
@@ -229,8 +245,10 @@ def get_main_executable(app_dir, plist_data):
     return None
 
 
-def _inject_load_dylib_into_slice(data, offset, dylib_install_name):
+def _inject_load_dylib_into_slice(data, offset, dylib_install_name, cmd_type=LC_LOAD_DYLIB):
     try:
+        if cmd_type not in _DYLIB_LOAD_CMDS:
+            cmd_type = LC_LOAD_DYLIB
         if offset + 4 > len(data):
             return False
         magic = struct.unpack_from('<I', data, offset)[0]
@@ -252,7 +270,7 @@ def _inject_load_dylib_into_slice(data, offset, dylib_install_name):
             cmd, cmdsize = struct.unpack_from(endian + 'II', data, cmd_offset)
             if cmdsize < 8 or cmdsize > 4096:
                 break
-            if cmd in (LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB):
+            if cmd in _DYLIB_LOAD_CMDS:
                 if cmd_offset + 12 > max_offset:
                     break
                 name_offset = struct.unpack_from(endian + 'I', data, cmd_offset + 8)[0]
@@ -265,6 +283,8 @@ def _inject_load_dylib_into_slice(data, offset, dylib_install_name):
                 if name_start < max_offset and name_end <= max_offset and name_end > name_start:
                     existing_name = data[name_start:name_end].decode('utf-8', errors='replace')
                     if existing_name == dylib_install_name:
+                        if cmd != cmd_type:
+                            struct.pack_into(endian + 'I', data, cmd_offset, cmd_type)
                         return True
             cmd_offset += cmdsize
 
@@ -274,7 +294,7 @@ def _inject_load_dylib_into_slice(data, offset, dylib_install_name):
             return False
         padding = cmdsize - 24 - len(raw_name)
         new_cmd = struct.pack(endian + 'IIIIII',
-                              LC_LOAD_DYLIB, cmdsize, 24,
+                              cmd_type, cmdsize, 24,
                               0, 0x00010000, 0x00010000)
         new_cmd += raw_name + (b'\x00' * padding)
 
@@ -297,11 +317,11 @@ def _inject_load_dylib_into_slice(data, offset, dylib_install_name):
         struct.pack_into(endian + 'I', data, offset + 20, new_sizeofcmds)
         return True
     except Exception as e:
-        log_message(f"Failed to inject LC_LOAD_DYLIB: {e}", 'ERROR')
+        log_message(f"Failed to inject load dylib command: {e}", 'ERROR')
         return False
 
 
-def inject_lc_load_dylib(binary_path, dylib_install_name):
+def inject_lc_load_dylib(binary_path, dylib_install_name, cmd_type=LC_LOAD_DYLIB):
     try:
         with open(binary_path, 'rb') as f:
             data = bytearray(f.read())
@@ -321,11 +341,11 @@ def inject_lc_load_dylib(binary_path, dylib_install_name):
         any_ok = False
         for s in slices:
             if is_arm64_slice(s['cputype'], s['cpusubtype']):
-                if _inject_load_dylib_into_slice(data, s['offset'], dylib_install_name):
+                if _inject_load_dylib_into_slice(data, s['offset'], dylib_install_name, cmd_type=cmd_type):
                     any_ok = True
         success = any_ok
     else:
-        success = _inject_load_dylib_into_slice(data, 0, dylib_install_name)
+        success = _inject_load_dylib_into_slice(data, 0, dylib_install_name, cmd_type=cmd_type)
 
     if not success:
         return False
@@ -776,6 +796,686 @@ def inject_code_signature(binary_path, super_blob):
         return False
 
 
+def _check_aslr_in_slice(data, offset):
+    if offset + 28 > len(data):
+        return False
+    magic = struct.unpack_from('<I', data, offset)[0]
+    if magic not in (MH_MAGIC_64, MH_CIGAM_64, MH_MAGIC_32, MH_CIGAM_32):
+        return False
+    endian = '>' if magic in (MH_CIGAM_64, MH_CIGAM_32) else '<'
+    flags = struct.unpack_from(endian + 'I', data, offset + 24)[0]
+    return bool(flags & MH_PIE)
+
+
+def _remove_aslr_in_slice(data, offset):
+    if offset + 28 > len(data):
+        return False
+    magic = struct.unpack_from('<I', data, offset)[0]
+    if magic not in (MH_MAGIC_64, MH_CIGAM_64, MH_MAGIC_32, MH_CIGAM_32):
+        return False
+    endian = '>' if magic in (MH_CIGAM_64, MH_CIGAM_32) else '<'
+    flags = struct.unpack_from(endian + 'I', data, offset + 24)[0]
+    if not (flags & MH_PIE):
+        return False
+    flags &= ~MH_PIE
+    struct.pack_into(endian + 'I', data, offset + 24, flags)
+    return True
+
+
+def is_aslr_enabled(binary_path):
+    try:
+        with open(binary_path, 'rb') as f:
+            data = f.read()
+        if len(data) < 28:
+            return False
+        magic = struct.unpack_from('>I', data, 0)[0]
+        if magic in (FAT_MAGIC, FAT_CIGAM, FAT_MAGIC_64, FAT_CIGAM_64):
+            slices = get_arch_slices(data)
+            return any(_check_aslr_in_slice(data, s['offset']) for s in slices)
+        return _check_aslr_in_slice(data, 0)
+    except Exception:
+        return False
+
+
+def remove_aslr(binary_path):
+    try:
+        with open(binary_path, 'rb') as f:
+            data = bytearray(f.read())
+        if len(data) < 28:
+            return False
+
+        magic = struct.unpack_from('>I', data, 0)[0]
+        changed = False
+        if magic in (FAT_MAGIC, FAT_CIGAM, FAT_MAGIC_64, FAT_CIGAM_64):
+            for s in get_arch_slices(data):
+                if _remove_aslr_in_slice(data, s['offset']):
+                    changed = True
+        else:
+            changed = _remove_aslr_in_slice(data, 0)
+
+        if not changed:
+            return False
+
+        with open(binary_path, 'wb') as f:
+            f.write(data)
+        os.chmod(binary_path, 0o755)
+        log_message(f"ASLR (MH_PIE) removed: {os.path.basename(binary_path)}", 'INFO')
+        return True
+    except Exception as e:
+        log_message(f"Failed to remove ASLR: {e}", 'ERROR')
+        return False
+
+
+def _has_sig_in_slice(data, offset):
+    if offset + 4 > len(data):
+        return False
+    magic = struct.unpack_from('<I', data, offset)[0]
+    if magic not in (MH_MAGIC_64, MH_CIGAM_64, MH_MAGIC_32, MH_CIGAM_32):
+        return False
+    endian = '>' if magic in (MH_CIGAM_64, MH_CIGAM_32) else '<'
+    is_64 = magic in (MH_MAGIC_64, MH_CIGAM_64)
+    header_size = 32 if is_64 else 28
+    if offset + header_size > len(data):
+        return False
+    ncmds = struct.unpack_from(endian + 'I', data, offset + 16)[0]
+    sizeofcmds = struct.unpack_from(endian + 'I', data, offset + 20)[0]
+    if ncmds > 1000:
+        return False
+    cmd_offset = offset + header_size
+    end_cmds = min(len(data), cmd_offset + sizeofcmds)
+    for _ in range(ncmds):
+        if cmd_offset + 8 > end_cmds:
+            break
+        cmd, cmdsize = struct.unpack_from(endian + 'II', data, cmd_offset)
+        if cmdsize < 8 or cmd_offset + cmdsize > end_cmds:
+            break
+        if cmd == LC_CODE_SIGNATURE:
+            return True
+        cmd_offset += cmdsize
+    return False
+
+
+def has_code_signature(binary_path):
+    try:
+        with open(binary_path, 'rb') as f:
+            data = f.read()
+        if len(data) < 28:
+            return False
+        magic = struct.unpack_from('>I', data, 0)[0]
+        if magic in (FAT_MAGIC, FAT_CIGAM, FAT_MAGIC_64, FAT_CIGAM_64):
+            slices = get_arch_slices(data)
+            return any(_has_sig_in_slice(data, s['offset']) for s in slices)
+        return _has_sig_in_slice(data, 0)
+    except Exception:
+        return False
+
+
+def _strip_code_sig_thin(slice_data):
+    if len(slice_data) < 28:
+        return False, slice_data
+
+    magic = struct.unpack_from('<I', slice_data, 0)[0]
+    if magic not in (MH_MAGIC_64, MH_CIGAM_64, MH_MAGIC_32, MH_CIGAM_32):
+        return False, slice_data
+
+    endian = '>' if magic in (MH_CIGAM_64, MH_CIGAM_32) else '<'
+    is_64 = magic in (MH_MAGIC_64, MH_CIGAM_64)
+    header_size = 32 if is_64 else 28
+    if len(slice_data) < header_size:
+        return False, slice_data
+
+    cputype = struct.unpack_from(endian + 'i', slice_data, 4)[0]
+    ncmds = struct.unpack_from(endian + 'I', slice_data, 16)[0]
+    sizeofcmds = struct.unpack_from(endian + 'I', slice_data, 20)[0]
+    if ncmds > 1000:
+        return False, slice_data
+
+    cmds_start = header_size
+    cmds_end = min(len(slice_data), cmds_start + sizeofcmds)
+    cmd_offset = cmds_start
+
+    new_cmds = bytearray()
+    new_ncmds = 0
+    sig_dataoff = None
+    sig_datasize = None
+    max_other_end = 0
+    linkedit_cmd_pos = None
+    linkedit_fileoff = 0
+    linkedit_filesize = 0
+
+    linkedit_data_cmds = (
+        LC_FUNCTION_STARTS, LC_DATA_IN_CODE, LC_SEGMENT_SPLIT_INFO,
+        LC_LINKER_OPTIMIZATION_HINT, LC_DYLD_EXPORTS_TRIE, LC_DYLD_CHAINED_FIXUPS,
+    )
+
+    for _ in range(ncmds):
+        if cmd_offset + 8 > cmds_end:
+            break
+        cmd, cmdsize = struct.unpack_from(endian + 'II', slice_data, cmd_offset)
+        if cmdsize < 8 or cmd_offset + cmdsize > cmds_end:
+            break
+
+        if cmd == LC_CODE_SIGNATURE and cmdsize >= 16:
+            sig_dataoff, sig_datasize = struct.unpack_from(endian + 'II', slice_data, cmd_offset + 8)
+            cmd_offset += cmdsize
+            continue
+
+        chunk = bytearray(slice_data[cmd_offset:cmd_offset + cmdsize])
+
+        if cmd == LC_SEGMENT_64 and cmdsize >= 56:
+            segname = chunk[8:24].rstrip(b'\x00')
+            _, _, fileoff, filesize = struct.unpack_from(endian + 'QQQQ', chunk, 24)
+            if segname == b'__LINKEDIT':
+                linkedit_cmd_pos = len(new_cmds)
+                linkedit_fileoff = fileoff
+                linkedit_filesize = filesize
+            elif filesize > 0:
+                max_other_end = max(max_other_end, fileoff + filesize)
+        elif cmd == LC_SEGMENT and cmdsize >= 40:
+            segname = chunk[8:24].rstrip(b'\x00')
+            _, _, fileoff, filesize = struct.unpack_from(endian + 'IIII', chunk, 24)
+            if segname == b'__LINKEDIT':
+                linkedit_cmd_pos = len(new_cmds)
+                linkedit_fileoff = fileoff
+                linkedit_filesize = filesize
+            elif filesize > 0:
+                max_other_end = max(max_other_end, fileoff + filesize)
+        elif cmd == LC_SYMTAB and cmdsize >= 24:
+            symoff, nsyms, stroff, strsize = struct.unpack_from(endian + 'IIII', chunk, 8)
+            if nsyms > 0:
+                max_other_end = max(max_other_end, symoff + nsyms * (16 if is_64 else 12))
+            if strsize > 0:
+                max_other_end = max(max_other_end, stroff + strsize)
+        elif cmd == LC_DYSYMTAB and cmdsize >= 80:
+            dy_fields = struct.unpack_from(endian + 'IIIIIIIIIIII', chunk, 32)
+            dy_sizes = (8, 56 if is_64 else 52, 4, 4, 8, 8)
+            for idx_d, elem_sz in enumerate(dy_sizes):
+                d_off = dy_fields[idx_d * 2]
+                d_cnt = dy_fields[idx_d * 2 + 1]
+                if d_cnt > 0 and d_off > 0:
+                    max_other_end = max(max_other_end, d_off + d_cnt * elem_sz)
+        elif cmd in (LC_DYLD_INFO, LC_DYLD_INFO_ONLY) and cmdsize >= 48:
+            for idx_p in range(5):
+                d_off, d_sz = struct.unpack_from(endian + 'II', chunk, 8 + idx_p * 8)
+                if d_sz > 0:
+                    max_other_end = max(max_other_end, d_off + d_sz)
+        elif cmd in linkedit_data_cmds and cmdsize >= 16:
+            d_off, d_sz = struct.unpack_from(endian + 'II', chunk, 8)
+            if d_sz > 0:
+                max_other_end = max(max_other_end, d_off + d_sz)
+
+        new_cmds.extend(chunk)
+        new_ncmds += 1
+        cmd_offset += cmdsize
+
+    if sig_dataoff is None:
+        return False, slice_data
+
+    new_sizeofcmds = len(new_cmds)
+    pad_len = (cmds_end - cmds_start) - new_sizeofcmds
+    if pad_len > 0:
+        new_cmds.extend(b'\x00' * pad_len)
+
+    slice_data[cmds_start:cmds_end] = new_cmds[:cmds_end - cmds_start]
+    struct.pack_into(endian + 'I', slice_data, 16, new_ncmds)
+    struct.pack_into(endian + 'I', slice_data, 20, new_sizeofcmds)
+
+    if sig_dataoff > 0 and sig_datasize and sig_dataoff + sig_datasize <= len(slice_data):
+        sig_end = sig_dataoff + sig_datasize
+        trailing_zeros = (sig_end == len(slice_data)) or all(b == 0 for b in slice_data[sig_end:])
+        if trailing_zeros and max_other_end <= sig_dataoff:
+            if linkedit_cmd_pos is not None and linkedit_fileoff <= sig_dataoff <= linkedit_fileoff + linkedit_filesize:
+                new_filesize = sig_dataoff - linkedit_fileoff
+                page_size = 0x4000 if (is_64 and cputype == ARM64_CPUTYPE) else 0x1000
+                new_vmsize = ((new_filesize + page_size - 1) // page_size) * page_size if new_filesize > 0 else 0
+                abs_seg_pos = cmds_start + linkedit_cmd_pos
+                if is_64:
+                    struct.pack_into(endian + 'Q', slice_data, abs_seg_pos + 32, new_vmsize)
+                    struct.pack_into(endian + 'Q', slice_data, abs_seg_pos + 48, new_filesize)
+                else:
+                    struct.pack_into(endian + 'I', slice_data, abs_seg_pos + 28, new_vmsize)
+                    struct.pack_into(endian + 'I', slice_data, abs_seg_pos + 36, new_filesize)
+            slice_data = slice_data[:sig_dataoff]
+        else:
+            slice_data[sig_dataoff:sig_end] = b'\x00' * sig_datasize
+
+    return True, slice_data
+
+
+def _repack_fat(magic, endian, slices, processed_slices):
+    is_fat_64 = magic in (FAT_MAGIC_64, FAT_CIGAM_64)
+    arch_size = 32 if is_fat_64 else 20
+    header_len = 8 + len(slices) * arch_size
+
+    out = bytearray(struct.pack('>I', magic))
+    out.extend(struct.pack(endian + 'I', len(slices)))
+    out.extend(b'\x00' * (len(slices) * arch_size))
+
+    cur_off = header_len
+    for idx, (s, new_s) in enumerate(processed_slices):
+        align_pow = s['align'] if 0 <= s['align'] <= 16 else 14
+        align_bytes = 1 << align_pow
+        cur_off = (cur_off + align_bytes - 1) & ~(align_bytes - 1)
+        if cur_off > len(out):
+            out.extend(b'\x00' * (cur_off - len(out)))
+        out.extend(new_s)
+
+        arch_off = 8 + idx * arch_size
+        if is_fat_64:
+            struct.pack_into(endian + 'iiQQII', out, arch_off,
+                             s['cputype'], s['cpusubtype'], cur_off, len(new_s), align_pow, 0)
+        else:
+            struct.pack_into(endian + 'iiIII', out, arch_off,
+                             s['cputype'], s['cpusubtype'], cur_off, len(new_s), align_pow)
+        cur_off += len(new_s)
+    return out
+
+
+def strip_code_signature(binary_path):
+    try:
+        with open(binary_path, 'rb') as f:
+            data = bytearray(f.read())
+        if len(data) < 28:
+            return False
+
+        magic = struct.unpack_from('>I', data, 0)[0]
+        if magic in (FAT_MAGIC, FAT_CIGAM, FAT_MAGIC_64, FAT_CIGAM_64):
+            slices = get_arch_slices(data)
+            if not slices:
+                return False
+
+            endian = '>' if magic in (FAT_MAGIC, FAT_MAGIC_64) else '<'
+            any_changed = False
+            processed_slices = []
+            for s in slices:
+                s_bytes = bytearray(data[s['offset']:s['offset'] + s['size']])
+                changed, new_s = _strip_code_sig_thin(s_bytes)
+                if changed:
+                    any_changed = True
+                processed_slices.append((s, new_s))
+
+            if not any_changed:
+                return False
+
+            final_data = _repack_fat(magic, endian, slices, processed_slices)
+        else:
+            changed, final_data = _strip_code_sig_thin(data)
+            if not changed:
+                return False
+
+        with open(binary_path, 'wb') as f:
+            f.write(final_data)
+        os.chmod(binary_path, 0o755)
+        log_message(f"Code signature stripped: {os.path.basename(binary_path)}", 'INFO')
+        return True
+    except Exception as e:
+        log_message(f"Failed to strip code signature: {e}", 'ERROR')
+        return False
+
+
+def encode_macho_version(ver_str):
+    parts = [int(p) for p in str(ver_str).strip().split('.') if p.isdigit()]
+    major = parts[0] if len(parts) > 0 else 10
+    minor = parts[1] if len(parts) > 1 else 0
+    patch = parts[2] if len(parts) > 2 else 0
+    return ((major & 0xFFFF) << 16) | ((minor & 0xFF) << 8) | (patch & 0xFF)
+
+
+def _patch_min_os_in_slice(data, offset, encoded_ver):
+    if offset + 4 > len(data):
+        return False
+    magic = struct.unpack_from('<I', data, offset)[0]
+    if magic not in (MH_MAGIC_64, MH_CIGAM_64, MH_MAGIC_32, MH_CIGAM_32):
+        return False
+    endian = '>' if magic in (MH_CIGAM_64, MH_CIGAM_32) else '<'
+    is_64 = magic in (MH_MAGIC_64, MH_CIGAM_64)
+    header_size = 32 if is_64 else 28
+    if offset + header_size > len(data):
+        return False
+    ncmds = struct.unpack_from(endian + 'I', data, offset + 16)[0]
+    sizeofcmds = struct.unpack_from(endian + 'I', data, offset + 20)[0]
+    if ncmds > 1000:
+        return False
+
+    cmd_offset = offset + header_size
+    end_cmds = min(len(data), cmd_offset + sizeofcmds)
+    changed = False
+    for _ in range(ncmds):
+        if cmd_offset + 8 > end_cmds:
+            break
+        cmd, cmdsize = struct.unpack_from(endian + 'II', data, cmd_offset)
+        if cmdsize < 8 or cmd_offset + cmdsize > end_cmds:
+            break
+        if cmd == LC_VERSION_MIN_IPHONEOS and cmdsize >= 16:
+            cur_ver = struct.unpack_from(endian + 'I', data, cmd_offset + 8)[0]
+            if cur_ver != encoded_ver:
+                struct.pack_into(endian + 'I', data, cmd_offset + 8, encoded_ver)
+                changed = True
+        elif cmd == LC_BUILD_VERSION and cmdsize >= 24:
+            cur_minos = struct.unpack_from(endian + 'I', data, cmd_offset + 12)[0]
+            if cur_minos != encoded_ver:
+                struct.pack_into(endian + 'I', data, cmd_offset + 12, encoded_ver)
+                changed = True
+        cmd_offset += cmdsize
+    return changed
+
+
+def patch_min_os_version(binary_path, target_version_str):
+    try:
+        encoded = encode_macho_version(target_version_str)
+        with open(binary_path, 'rb') as f:
+            data = bytearray(f.read())
+        if len(data) < 28:
+            return False
+
+        magic = struct.unpack_from('>I', data, 0)[0]
+        changed = False
+        if magic in (FAT_MAGIC, FAT_CIGAM, FAT_MAGIC_64, FAT_CIGAM_64):
+            for s in get_arch_slices(data):
+                if _patch_min_os_in_slice(data, s['offset'], encoded):
+                    changed = True
+        else:
+            changed = _patch_min_os_in_slice(data, 0, encoded)
+
+        if not changed:
+            return False
+
+        with open(binary_path, 'wb') as f:
+            f.write(data)
+        os.chmod(binary_path, 0o755)
+        log_message(f"Updated Mach-O min OS to {target_version_str} in {os.path.basename(binary_path)}", 'INFO')
+        return True
+    except Exception as e:
+        log_message(f"Failed to patch Mach-O min OS: {e}", 'WARN')
+        return False
+
+
+def _der_tlv(tag, payload):
+    length = len(payload)
+    if length < 0x80:
+        return bytes([tag, length]) + payload
+    len_bytes = length.to_bytes((length.bit_length() + 7) // 8, 'big')
+    return bytes([tag, 0x80 | len(len_bytes)]) + len_bytes + payload
+
+
+def _der_encode_integer(val):
+    if val == 0:
+        return _der_tlv(0x02, b'\x00')
+    nbytes = max(1, (val.bit_length() + 8) // 8)
+    raw = val.to_bytes(nbytes, 'big', signed=True)
+    while len(raw) > 1 and ((raw[0] == 0x00 and not (raw[1] & 0x80)) or (raw[0] == 0xFF and (raw[1] & 0x80))):
+        raw = raw[1:]
+    return _der_tlv(0x02, raw)
+
+
+def _der_encode_dict(d):
+    pairs = bytearray()
+    for k, v in sorted(d.items(), key=lambda kv: str(kv[0]).encode('utf-8')):
+        k_der = _der_tlv(0x0C, str(k).encode('utf-8'))
+        v_der = _der_encode_value(v)
+        pairs.extend(_der_tlv(0x30, k_der + v_der))
+    return _der_tlv(0xB0, bytes(pairs))
+
+
+def _der_encode_value(val):
+    if val is None:
+        return _der_tlv(0x05, b'')
+    if isinstance(val, bool):
+        return _der_tlv(0x01, b'\xff' if val else b'\x00')
+    if isinstance(val, int):
+        return _der_encode_integer(val)
+    if isinstance(val, str):
+        return _der_tlv(0x0C, val.encode('utf-8'))
+    if isinstance(val, (bytes, bytearray)):
+        return _der_tlv(0x04, bytes(val))
+    if isinstance(val, (list, tuple)):
+        items = b''.join(_der_encode_value(item) for item in val)
+        return _der_tlv(0x30, items)
+    if isinstance(val, dict):
+        return _der_encode_dict(val)
+    return _der_tlv(0x0C, str(val).encode('utf-8'))
+
+
+def _encode_der_entitlements(ent_dict):
+    if not isinstance(ent_dict, dict):
+        return None
+    version_der = _der_encode_integer(1)
+    dict_der = _der_encode_dict(ent_dict)
+    payload = _der_tlv(0x70, version_der + dict_der)
+    return struct.pack('>II', CS_MAGIC_DER_ENTITLEMENT, 8 + len(payload)) + payload
+
+
+def _adhoc_sign_thin(slice_data, identifier, ent_blob=None, der_ent_blob=None):
+    _, slice_data = _strip_code_sig_thin(bytearray(slice_data))
+
+    if len(slice_data) < 32:
+        return False, slice_data
+
+    magic = struct.unpack_from('<I', slice_data, 0)[0]
+    if magic not in (MH_MAGIC_64, MH_CIGAM_64, MH_MAGIC_32, MH_CIGAM_32):
+        return False, slice_data
+
+    endian = '>' if magic in (MH_CIGAM_64, MH_CIGAM_32) else '<'
+    is_64 = magic in (MH_MAGIC_64, MH_CIGAM_64)
+    header_size = 32 if is_64 else 28
+
+    cputype = struct.unpack_from(endian + 'i', slice_data, 4)[0]
+    filetype = struct.unpack_from(endian + 'I', slice_data, 12)[0]
+    ncmds = struct.unpack_from(endian + 'I', slice_data, 16)[0]
+    sizeofcmds = struct.unpack_from(endian + 'I', slice_data, 20)[0]
+    if ncmds > 1000:
+        return False, slice_data
+
+    code_limit = (len(slice_data) + 15) & ~15
+    if len(slice_data) < code_limit:
+        slice_data.extend(b'\x00' * (code_limit - len(slice_data)))
+
+    ident_bytes = (identifier or "adhoc").encode('utf-8') + b'\x00'
+    requirements_blob = struct.pack('>III', CS_MAGIC_REQUIREMENTS, 12, 0)
+
+    if ent_blob and der_ent_blob:
+        n_special_slots = 7
+    elif ent_blob:
+        n_special_slots = 5
+    else:
+        n_special_slots = 2
+
+    cs_page_pow = 12
+    cs_page_size = 1 << cs_page_pow
+    n_code_slots = (code_limit + cs_page_size - 1) // cs_page_size
+
+    cd_header_size = 88
+    ident_offset = cd_header_size
+    hash_offset = ident_offset + len(ident_bytes) + n_special_slots * 32
+    cd_length = hash_offset + n_code_slots * 32
+
+    slot_entries = [(0, cd_length), (2, len(requirements_blob))]
+    if ent_blob:
+        slot_entries.append((5, len(ent_blob)))
+    if der_ent_blob:
+        slot_entries.append((7, len(der_ent_blob)))
+
+    super_header_size = 12 + len(slot_entries) * 8
+    sig_size = super_header_size + sum(sz for _, sz in slot_entries)
+
+    if not _add_code_signature_to_slice(slice_data, 0, code_limit, sig_size):
+        return False, slice_data
+
+    ncmds = struct.unpack_from(endian + 'I', slice_data, 16)[0]
+    sizeofcmds = struct.unpack_from(endian + 'I', slice_data, 20)[0]
+    cmd_offset = header_size
+    end_cmds = min(len(slice_data), cmd_offset + sizeofcmds)
+
+    exec_seg_base = 0
+    exec_seg_limit = 0
+    exec_seg_flags = 1 if filetype == 2 else 0
+    page_align = 0x4000 if (is_64 and cputype == ARM64_CPUTYPE) else 0x1000
+
+    for _ in range(ncmds):
+        if cmd_offset + 8 > end_cmds:
+            break
+        cmd, cmdsize = struct.unpack_from(endian + 'II', slice_data, cmd_offset)
+        if cmdsize < 8 or cmd_offset + cmdsize > end_cmds:
+            break
+        if cmd == LC_SEGMENT_64 and cmdsize >= 56:
+            segname = slice_data[cmd_offset + 8:cmd_offset + 24].rstrip(b'\x00')
+            _, _, fileoff, filesize = struct.unpack_from(endian + 'QQQQ', slice_data, cmd_offset + 24)
+            if segname == b'__TEXT':
+                exec_seg_base = fileoff
+                exec_seg_limit = filesize
+            elif segname == b'__LINKEDIT':
+                new_filesize = max(0, (code_limit + sig_size) - fileoff)
+                new_vmsize = ((new_filesize + page_align - 1) // page_align) * page_align if new_filesize > 0 else 0
+                struct.pack_into(endian + 'Q', slice_data, cmd_offset + 32, new_vmsize)
+                struct.pack_into(endian + 'Q', slice_data, cmd_offset + 48, new_filesize)
+        elif cmd == LC_SEGMENT and cmdsize >= 40:
+            segname = slice_data[cmd_offset + 8:cmd_offset + 24].rstrip(b'\x00')
+            _, _, fileoff, filesize = struct.unpack_from(endian + 'IIII', slice_data, cmd_offset + 24)
+            if segname == b'__TEXT':
+                exec_seg_base = fileoff
+                exec_seg_limit = filesize
+            elif segname == b'__LINKEDIT':
+                new_filesize = max(0, (code_limit + sig_size) - fileoff)
+                new_vmsize = ((new_filesize + page_align - 1) // page_align) * page_align if new_filesize > 0 else 0
+                struct.pack_into(endian + 'I', slice_data, cmd_offset + 28, new_vmsize)
+                struct.pack_into(endian + 'I', slice_data, cmd_offset + 36, new_filesize)
+        cmd_offset += cmdsize
+
+    cd_header = struct.pack(
+        '>IIIIIIIIIBBBBIIIIQQQQ',
+        CS_MAGIC_CODEDIRECTORY,
+        cd_length,
+        0x00020400,
+        0x00000002,
+        hash_offset,
+        ident_offset,
+        n_special_slots,
+        n_code_slots,
+        code_limit,
+        32,
+        2,
+        0,
+        cs_page_pow,
+        0,
+        0,
+        0,
+        0,
+        0,
+        exec_seg_base,
+        exec_seg_limit,
+        exec_seg_flags,
+    )
+
+    zero32 = b'\x00' * 32
+    req_hash = hashlib.sha256(requirements_blob).digest()
+    if ent_blob and der_ent_blob:
+        ent_hash = hashlib.sha256(ent_blob).digest()
+        der_ent_hash = hashlib.sha256(der_ent_blob).digest()
+        special_hashes = der_ent_hash + zero32 + ent_hash + zero32 + zero32 + req_hash + zero32
+    elif ent_blob:
+        ent_hash = hashlib.sha256(ent_blob).digest()
+        special_hashes = ent_hash + zero32 + zero32 + req_hash + zero32
+    else:
+        special_hashes = req_hash + zero32
+
+    code_hashes = bytearray()
+    for page_off in range(0, code_limit, cs_page_size):
+        chunk = slice_data[page_off:min(page_off + cs_page_size, code_limit)]
+        code_hashes.extend(hashlib.sha256(chunk).digest())
+
+    cd_blob = cd_header + ident_bytes + special_hashes + bytes(code_hashes)
+
+    blobs_data = [cd_blob, requirements_blob]
+    if ent_blob:
+        blobs_data.append(ent_blob)
+    if der_ent_blob:
+        blobs_data.append(der_ent_blob)
+
+    super_blob = bytearray(struct.pack('>III', CS_MAGIC_SUPERBLOB, sig_size, len(slot_entries)))
+    cur_blob_off = super_header_size
+    for (slot_id, _), blob_bytes in zip(slot_entries, blobs_data):
+        super_blob.extend(struct.pack('>II', slot_id, cur_blob_off))
+        cur_blob_off += len(blob_bytes)
+    for blob_bytes in blobs_data:
+        super_blob.extend(blob_bytes)
+
+    slice_data.extend(super_blob)
+    return True, slice_data
+
+
+def adhoc_sign_binary(binary_path, identifier=None, entitlements_data=None, preserve_entitlements=True):
+    try:
+        if not os.path.isfile(binary_path):
+            return False
+
+        if entitlements_data is None and preserve_entitlements:
+            entitlements_data = extract_entitlements_from_binary(binary_path)
+
+        ent_blob = None
+        der_ent_blob = None
+        if entitlements_data:
+            ent_dict = None
+            if isinstance(entitlements_data, dict):
+                ent_dict = entitlements_data
+                xml_bytes = plistlib.dumps(entitlements_data, fmt=plistlib.FMT_XML)
+            elif isinstance(entitlements_data, str):
+                xml_bytes = entitlements_data.encode('utf-8')
+                try:
+                    ent_dict = plistlib.loads(xml_bytes)
+                except Exception:
+                    pass
+            else:
+                xml_bytes = bytes(entitlements_data)
+                try:
+                    ent_dict = plistlib.loads(xml_bytes)
+                except Exception:
+                    pass
+            ent_blob = struct.pack('>II', CS_MAGIC_ENTITLEMENT, 8 + len(xml_bytes)) + xml_bytes
+            if isinstance(ent_dict, dict):
+                der_ent_blob = _encode_der_entitlements(ent_dict)
+
+        ident = identifier or os.path.basename(binary_path)
+
+        with open(binary_path, 'rb') as f:
+            data = bytearray(f.read())
+        if len(data) < 32:
+            return False
+
+        magic = struct.unpack_from('>I', data, 0)[0]
+        if magic in (FAT_MAGIC, FAT_CIGAM, FAT_MAGIC_64, FAT_CIGAM_64):
+            slices = get_arch_slices(data)
+            if not slices:
+                return False
+
+            endian = '>' if magic in (FAT_MAGIC, FAT_MAGIC_64) else '<'
+            processed_slices = []
+            any_signed = False
+            for s in slices:
+                s_bytes = bytearray(data[s['offset']:s['offset'] + s['size']])
+                ok, new_s = _adhoc_sign_thin(s_bytes, ident, ent_blob=ent_blob, der_ent_blob=der_ent_blob)
+                if ok:
+                    any_signed = True
+                processed_slices.append((s, new_s))
+
+            if not any_signed:
+                return False
+
+            final_data = _repack_fat(magic, endian, slices, processed_slices)
+        else:
+            ok, final_data = _adhoc_sign_thin(data, ident, ent_blob=ent_blob, der_ent_blob=der_ent_blob)
+            if not ok:
+                return False
+
+        with open(binary_path, 'wb') as f:
+            f.write(final_data)
+        os.chmod(binary_path, 0o755)
+        log_message(f"Ad-Hoc signed: {os.path.basename(binary_path)} (id={ident}, der={'yes' if der_ent_blob else 'no'})", 'INFO')
+        return True
+    except Exception as e:
+        log_message(f"Failed to ad-hoc sign binary: {e}", 'ERROR')
+        return False
+
+
 def _check_encryption_in_slice(f, offset):
     try:
         f.seek(offset)
@@ -933,6 +1633,8 @@ def get_macho_summary(binary_path):
         'dylibs_count': 0,
         'all_archs': [],
         'rpaths': [],
+        'has_aslr': False,
+        'has_signature': False,
     }
     try:
         info['size'] = os.path.getsize(binary_path)
@@ -944,6 +1646,8 @@ def get_macho_summary(binary_path):
         dylibs = get_load_dylibs(binary_path)
         info['dylibs_count'] = len(dylibs)
         info['rpaths'] = get_rpaths(binary_path)
+        info['has_aslr'] = is_aslr_enabled(binary_path)
+        info['has_signature'] = has_code_signature(binary_path)
     except Exception as e:
         log_message(f"Failed to get Mach-O summary: {e}", 'WARN')
     return info
