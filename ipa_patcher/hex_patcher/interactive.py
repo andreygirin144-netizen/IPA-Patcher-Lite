@@ -9,6 +9,8 @@ from typing import Optional, List, Dict, Any, Tuple
 from .core.engine import PatchEngine
 from .utils.hex_utils import HexUtils
 from .analyzers.macho import MachOAnalyzer
+from .analyzers.arm64_disasm import Arm64Disassembler
+from .analyzers.search import MaskSearcher
 from utils import color_print, ask_input, ask_yes_no, format_file_size
 from i18n import t, get_lang
 
@@ -26,30 +28,67 @@ def _visible_len(text: str) -> int:
     return len(re.sub(r'\033\[\d+m', '', text))
 
 
+def _encode_arm64_mov_w0_u32(u32: int) -> List[int]:
+    u = u32 & 0xFFFFFFFF
+    lo = u & 0xFFFF
+    hi = (u >> 16) & 0xFFFF
+    if hi == 0:
+        return [0x52800000 | (lo << 5)]
+    if lo == 0:
+        return [0x52A00000 | (hi << 5)]
+    return [0x52800000 | (lo << 5), 0x72A00000 | (hi << 5)]
+
+
+def _encode_arm64_mov_x0_u64(u64: int) -> List[int]:
+    u = u64 & 0xFFFFFFFFFFFFFFFF
+    chunks = [(k, (u >> (16 * k)) & 0xFFFF) for k in range(4) if ((u >> (16 * k)) & 0xFFFF) != 0]
+    if not chunks:
+        return [0xD2800000]
+    first_k, first_v = chunks[0]
+    insns = [0xD2800000 | (first_k << 21) | (first_v << 5)]
+    for k, v in chunks[1:]:
+        insns.append(0xF2800000 | (k << 21) | (v << 5))
+    return insns
+
+
 def _encode_arm64_return_int32(val: int) -> str:
-    if val < 0:
-        if val < -65536:
-            u = val & 0xFFFFFFFF
-            lo = u & 0xFFFF
-            hi = (u >> 16) & 0xFFFF
-            i1 = 0x52800000 | (lo << 5)
-            i2 = 0x72A00000 | (hi << 5)
-            raw = struct.pack('<III', i1, i2, 0xD65F03C0)
-        else:
-            imm16 = (~val) & 0xFFFF
-            i1 = 0x12800000 | (imm16 << 5)
-            raw = struct.pack('<II', i1, 0xD65F03C0)
-    elif val <= 0xFFFF:
-        i1 = 0x52800000 | ((val & 0xFFFF) << 5)
-        raw = struct.pack('<II', i1, 0xD65F03C0)
+    if -65536 <= val < 0:
+        imm16 = (~val) & 0xFFFF
+        insns = [0x12800000 | (imm16 << 5), 0xD65F03C0]
     else:
-        u = val & 0xFFFFFFFF
-        lo = u & 0xFFFF
-        hi = (u >> 16) & 0xFFFF
-        i1 = 0x52800000 | (lo << 5)
-        i2 = 0x72A00000 | (hi << 5)
-        raw = struct.pack('<III', i1, i2, 0xD65F03C0)
-    return raw.hex().upper()
+        insns = _encode_arm64_mov_w0_u32(val) + [0xD65F03C0]
+    return struct.pack(f'<{len(insns)}I', *insns).hex().upper()
+
+
+def _encode_arm64_return_int64(val: int) -> str:
+    if -65536 <= val < 0:
+        imm16 = (~val) & 0xFFFF
+        insns = [0x92800000 | (imm16 << 5), 0xD65F03C0]
+    else:
+        insns = _encode_arm64_mov_x0_u64(val) + [0xD65F03C0]
+    return struct.pack(f'<{len(insns)}I', *insns).hex().upper()
+
+
+def _encode_arm64_return_float32(val: float) -> str:
+    bits = struct.unpack('<I', struct.pack('<f', float(val)))[0]
+    insns = _encode_arm64_mov_w0_u32(bits) + [0x1E270000, 0xD65F03C0]
+    return struct.pack(f'<{len(insns)}I', *insns).hex().upper()
+
+
+def _encode_arm64_return_float64(val: float) -> str:
+    bits = struct.unpack('<Q', struct.pack('<d', float(val)))[0]
+    insns = _encode_arm64_mov_x0_u64(bits) + [0x9E670000, 0xD65F03C0]
+    return struct.pack(f'<{len(insns)}I', *insns).hex().upper()
+
+
+def _encode_arm64_branch(patch_va: int, target_va: int) -> str:
+    delta = target_va - patch_va
+    if delta % 4 != 0:
+        raise ValueError("Target VA and patch VA must be 4-byte aligned")
+    if delta < -0x08000000 or delta > 0x07FFFFFC:
+        raise ValueError("Branch offset out of +-128MB range")
+    insn = 0x14000000 | ((delta >> 2) & 0x03FFFFFF)
+    return struct.pack('<I', insn).hex().upper()
 
 
 class InteractiveCli:
@@ -58,6 +97,9 @@ class InteractiveCli:
         self.app_dir: Optional[str] = None
         self.selected_file: Optional[str] = None
         self.search_bytes: Optional[bytes] = None
+        self.use_mask: bool = False
+        self.mask_values: Optional[List[int]] = None
+        self.mask_bits: Optional[List[int]] = None
         self.offsets: List[int] = []
         self.dry_run: bool = False
         self.current_patch: Optional[dict] = None
@@ -65,6 +107,9 @@ class InteractiveCli:
         self.running: bool = True
         self.dump_mode: bool = False
         self.has_changes: bool = False
+        self._va_ann_cache_key: Optional[Tuple[str, int]] = None
+        self._va_ann_comments: Dict[int, str] = {}
+        self._va_ann_labels: Dict[int, str] = {}
 
     def run(self, app_dir: str, file_path: str = None) -> bool:
         self.app_dir = app_dir
@@ -183,6 +228,485 @@ class InteractiveCli:
                 return int(s, 10)
         return int(s, 10)
 
+    def _prompt_va_or_offset(self, arch_offset: int) -> Tuple[Optional[int], Optional[int]]:
+        print(t("hp_va_target_type"))
+        print(t("hp_va_t1"))
+        print(t("hp_va_t2"))
+        t_mode = ask_input(t("hp_mode"), "1")
+
+        va_val = None
+        target_offset = None
+        try:
+            if t_mode == "1":
+                va_in = ask_input(t("hp_va_enter_va"))
+                if not va_in:
+                    return None, None
+                va_val = self._parse_addr_input(va_in, default_hex=True)
+                target_offset = MachOAnalyzer.va_to_offset(self.selected_file, va_val, arch_offset)
+                if target_offset is None:
+                    color_print(t("hp_va_not_found"), 'red')
+                    return None, None
+                color_print(t("hp_va_res_off", va=va_val, off=target_offset), 'cyan')
+            else:
+                off_in = ask_input(t("hp_va_enter_off"))
+                if not off_in:
+                    return None, None
+                target_offset = self._parse_addr_input(off_in, default_hex=True)
+                va_val = MachOAnalyzer.offset_to_va(self.selected_file, target_offset, arch_offset)
+            return target_offset, va_val
+        except Exception as e:
+            color_print(t("hp_err", err=e), 'red')
+            return None, None
+
+    def _apply_arm64_preset_at(
+        self,
+        target_offset: int,
+        va_val: Optional[int],
+        arch_name: str,
+        arch_offset: int,
+    ) -> bool:
+        print("")
+        print(t("hp_arm_presets"))
+        print("  1) RET             (C0 03 5F D6)")
+        print("  2) NOP             (1F 20 03 D5)")
+        print("  3) RETURN TRUE (1) (20 00 80 52 C0 03 5F D6)")
+        print("  4) RETURN FALSE(0) (00 00 80 52 C0 03 5F D6)")
+        print(t("hp_arm_p5"))
+        print(t("hp_arm_p6"))
+        print(t("hp_arm_p7"))
+        print(t("hp_arm_p8"))
+        print(t("hp_arm_p9"))
+        print(t("hp_m0"))
+        preset = ask_input(t("hp_choice"), "0")
+
+        if preset == "0":
+            return False
+        elif preset == "1":
+            bytes_hex = "C0035FD6"
+        elif preset == "2":
+            bytes_hex = "1F2003D5"
+        elif preset == "3":
+            bytes_hex = "20008052C0035FD6"
+        elif preset == "4":
+            bytes_hex = "00008052C0035FD6"
+        elif preset == "5":
+            num_in = ask_input(t("hp_arm_int_prompt"), "999999")
+            try:
+                iv = int(num_in, 0)
+                bytes_hex = _encode_arm64_return_int32(iv)
+            except ValueError:
+                color_print(t("hp_bad_fmt"), 'red')
+                return False
+        elif preset == "6":
+            num_in = ask_input(t("hp_arm_int64_prompt"), "999999999")
+            try:
+                iv = int(num_in, 0)
+                bytes_hex = _encode_arm64_return_int64(iv)
+            except ValueError:
+                color_print(t("hp_bad_fmt"), 'red')
+                return False
+        elif preset == "7":
+            flt_in = ask_input(t("hp_arm_float_prompt"), "999.0")
+            try:
+                fv = float(flt_in)
+                bytes_hex = _encode_arm64_return_float32(fv)
+            except ValueError:
+                color_print(t("hp_bad_fmt"), 'red')
+                return False
+        elif preset == "8":
+            flt_in = ask_input(t("hp_arm_float_prompt"), "999.0")
+            try:
+                fv = float(flt_in)
+                bytes_hex = _encode_arm64_return_float64(fv)
+            except ValueError:
+                color_print(t("hp_bad_fmt"), 'red')
+                return False
+        elif preset == "9":
+            patch_va = va_val if va_val is not None else MachOAnalyzer.offset_to_va(
+                self.selected_file, target_offset, arch_offset
+            )
+            if patch_va is None:
+                color_print(t("hp_va_off_not_found"), 'red')
+                return False
+            dst_in = ask_input(t("hp_arm_branch_target"))
+            if not dst_in:
+                return False
+            try:
+                dst_va = self._parse_addr_input(dst_in, default_hex=True)
+                bytes_hex = _encode_arm64_branch(patch_va, dst_va)
+            except Exception as e:
+                color_print(t("hp_err", err=e), 'red')
+                return False
+        else:
+            color_print(t("hp_bad_choice"), 'red')
+            return False
+
+        try:
+            rep_len = len(HexUtils.hex_to_bytes(bytes_hex))
+            with open(self.selected_file, 'rb') as f:
+                f.seek(target_offset)
+                old_bytes = f.read(rep_len)
+            if len(old_bytes) < rep_len:
+                color_print(t("hp_off_oob", off=target_offset, size=os.path.getsize(self.selected_file)), 'red')
+                return False
+
+            color_print(f"  Offset: 0x{target_offset:08X}", 'cyan')
+            color_print(f"  Old:    {HexUtils.bytes_to_hex(old_bytes)}", 'red')
+            color_print(f"  New:    {HexUtils.bytes_to_hex(HexUtils.hex_to_bytes(bytes_hex))}", 'green')
+
+            if not ask_yes_no(t("hp_confirm_off", off=target_offset), default=True):
+                return False
+
+            changes = self.engine.apply_offset(self.selected_file, target_offset, bytes_hex, dry_run=False)
+            if changes:
+                self.engine.undo_mgr.save_transaction([{"file": self.selected_file, "changes": changes}])
+                if va_val is not None:
+                    patch_obj = {
+                        "type": "va",
+                        "file": os.path.basename(self.selected_file),
+                        "arch": arch_name,
+                        "address": f"0x{va_val:X}",
+                        "bytes": bytes_hex,
+                    }
+                else:
+                    patch_obj = {
+                        "type": "offset",
+                        "file": os.path.basename(self.selected_file),
+                        "offset": f"0x{target_offset:08X}",
+                        "bytes": bytes_hex,
+                    }
+                self.current_patch = patch_obj
+                self.patches_list.append(patch_obj)
+                self.has_changes = True
+                color_print(t("hp_replaced"), 'green')
+                return True
+        except Exception as e:
+            color_print(t("hp_err", err=e), 'red')
+        return False
+
+    def _disassemble_view(self, start_offset: int, arch_name: str, arch_offset: int) -> None:
+        file_size = os.path.getsize(self.selected_file)
+        if file_size < 4:
+            color_print(t("hp_empty_file"), 'red')
+            return
+
+        cache_key = (self.selected_file, arch_offset)
+        if self._va_ann_cache_key != cache_key:
+            color_print(t("hp_dis_loading_ann"), 'blue')
+            self._va_ann_comments, self._va_ann_labels = MachOAnalyzer.build_va_annotations(
+                self.selected_file, arch_offset
+            )
+            self._va_ann_cache_key = cache_key
+
+        cur_offset = max(0, min(start_offset & ~3, max(0, (file_size - 4) & ~3)))
+        page_insns = 24
+        branch_mnems = ("B", "BL", "CBZ", "CBNZ", "TBZ", "TBNZ", "BR", "BLR", "RET", "RETAB", "RETAA")
+
+        while True:
+            read_len = min(page_insns * 4, file_size - cur_offset)
+            read_len -= (read_len % 4)
+            if read_len <= 0:
+                break
+
+            with open(self.selected_file, 'rb') as f:
+                f.seek(cur_offset)
+                raw = f.read(read_len)
+
+            start_va = MachOAnalyzer.offset_to_va(self.selected_file, cur_offset, arch_offset)
+            if start_va is None:
+                start_va = cur_offset
+
+            rows = Arm64Disassembler.disassemble_block(
+                raw, start_va, cur_offset, va_annotations=self._va_ann_comments
+            )
+
+            color_print(
+                t("hp_dis_hdr", name=os.path.basename(self.selected_file), va=start_va, off=cur_offset),
+                'cyan'
+            )
+            print("  " + "-" * 74)
+
+            for r in rows:
+                if r["va"] in self._va_ann_labels:
+                    color_print(f"\n  <{self._va_ann_labels[r['va']]}>:", 'yellow')
+
+                hex_b = " ".join(f"{b:02X}" for b in r["bytes"])
+                mnem = r["mnemonic"]
+                ops = r["operands"]
+                cmt = f"  ; {r['comment']}" if r["comment"] else ""
+                body = f"{mnem:<7} {ops}".rstrip()
+                line = f"  0x{r['va']:X} (0x{r['offset']:08X})  {hex_b}   {body:<28}{cmt}"
+
+                if mnem == ".word":
+                    color_print(line, 'yellow')
+                elif mnem in branch_mnems or mnem.startswith("B."):
+                    color_print(line, 'cyan')
+                elif cmt:
+                    color_print(line, 'green')
+                else:
+                    print(line)
+
+            print("  " + "-" * 74)
+            print(t("hp_dis_nav"))
+
+            cmd = ask_input(t("hp_cmd"), "n" if cur_offset + read_len < file_size else "0").strip().lower()
+            if cmd in ("0", "q"):
+                break
+            elif cmd in ("n", ""):
+                if cur_offset + read_len < file_size:
+                    cur_offset += read_len
+                else:
+                    color_print(t("hp_dump_last"), 'yellow')
+            elif cmd == "p":
+                if cur_offset > 0:
+                    cur_offset = max(0, cur_offset - page_insns * 4)
+                else:
+                    color_print(t("hp_dump_first"), 'yellow')
+            elif cmd == "g":
+                new_off, _ = self._prompt_va_or_offset(arch_offset)
+                if new_off is not None and new_off < file_size:
+                    cur_offset = new_off & ~3
+            elif cmd == "a" or cmd.startswith("a "):
+                target_off = None
+                target_va = None
+                if cmd.startswith("a "):
+                    arg = cmd[2:].strip()
+                    try:
+                        val = self._parse_addr_input(arg, default_hex=True)
+                        mapped_off = MachOAnalyzer.va_to_offset(self.selected_file, val, arch_offset)
+                        if mapped_off is not None:
+                            target_off = mapped_off
+                            target_va = val
+                        elif 0 <= val < file_size:
+                            target_off = val
+                            target_va = MachOAnalyzer.offset_to_va(self.selected_file, val, arch_offset)
+                        else:
+                            color_print(t("hp_va_not_found"), 'red')
+                            continue
+                    except Exception:
+                        color_print(t("hp_bad_fmt"), 'red')
+                        continue
+                else:
+                    target_off, target_va = self._prompt_va_or_offset(arch_offset)
+
+                if target_off is not None:
+                    self._apply_arm64_preset_at(target_off & ~3, target_va, arch_name, arch_offset)
+            else:
+                color_print(t("hp_dump_bad_cmd"), 'yellow')
+
+    def _show_xrefs_browser(
+        self,
+        target_name: str,
+        target_va: int,
+        arch_name: str,
+        arch_offset: int,
+        sym_index: Optional[Tuple[List[int], List[str]]] = None,
+    ) -> None:
+        color_print(t("hp_xref_scanning", name=target_name, va=target_va), 'blue')
+        xrefs = MachOAnalyzer.find_xrefs_to_va(
+            self.selected_file, target_va, arch_offset=arch_offset, sym_index=sym_index
+        )
+        if not xrefs:
+            color_print(t("hp_xref_none"), 'yellow')
+            return
+
+        total = len(xrefs)
+        page_size = 20
+        page = 0
+        total_pages = (total + page_size - 1) // page_size
+
+        while True:
+            start = page * page_size
+            end = min(start + page_size, total)
+            color_print(t("hp_xref_hdr", name=target_name, a=start + 1, b=end, tot=total, p=page + 1, ptot=total_pages), 'cyan')
+
+            for idx in range(start, end):
+                xr = xrefs[idx]
+                func_lbl = f"  in <{xr['func']}>" if xr["func"] else ""
+                color_print(f"  #{idx + 1:<4} 0x{xr['va']:X} (0x{xr['offset']:08X}) [{xr['kind']}]{func_lbl}", 'white')
+
+            print("")
+            print(t("hp_xref_nav"))
+            cmd = ask_input(t("hp_cmd"), "n" if end < total else "0").strip().lower()
+            if cmd in ("0", "q"):
+                break
+            elif cmd in ("n", "") and end < total:
+                page += 1
+            elif cmd == "p" and page > 0:
+                page -= 1
+            elif cmd.startswith("d"):
+                rest = cmd[1:].strip()
+                if rest.isdigit() and 1 <= int(rest) <= total:
+                    xr = xrefs[int(rest) - 1]
+                    dis_start = max(0, xr["offset"] - 16)
+                    self._disassemble_view(dis_start, arch_name, arch_offset)
+                else:
+                    color_print(t("hp_num_oob"), 'red')
+            else:
+                p_num = None
+                if cmd.isdigit():
+                    p_num = int(cmd)
+                elif cmd.startswith("p"):
+                    rest = cmd[1:].strip()
+                    if rest.isdigit():
+                        p_num = int(rest)
+                if p_num is not None and 1 <= p_num <= total:
+                    xr = xrefs[p_num - 1]
+                    self._apply_arm64_preset_at(xr["offset"], xr["va"], arch_name, arch_offset)
+                else:
+                    color_print(t("hp_bad_choice"), 'yellow')
+
+    def _recon_symbols_and_objc(self, arch_name: str, arch_offset: int) -> None:
+        color_print(t("hp_recon_hdr"), 'cyan')
+        print(t("hp_recon_m1"))
+        print(t("hp_recon_m2"))
+        print(t("hp_recon_m3"))
+        print(t("hp_recon_m4"))
+        print(t("hp_recon_m5"))
+        print(t("hp_m0"))
+
+        mode = ask_input(t("hp_choice"), "5")
+        if mode == "0":
+            return
+
+        color_print(t("hp_recon_scanning"), 'blue')
+        syms = MachOAnalyzer.extract_symbols(self.selected_file, arch_offset)
+        sym_pairs = sorted([(s["va"], s["name"]) for s in syms if s["va"]], key=lambda x: x[0])
+        sym_index = ([p[0] for p in sym_pairs], [p[1] for p in sym_pairs])
+
+        items = []
+        if mode in ("1", "5"):
+            items.extend(syms)
+        if mode in ("2", "3", "4", "5"):
+            objc_items = MachOAnalyzer.extract_objc_strings(
+                self.selected_file, arch_offset, include_cstring=(mode in ("4", "5"))
+            )
+            if mode == "2":
+                objc_items = [x for x in objc_items if x["kind"] == "CLASS"]
+            elif mode == "3":
+                objc_items = [x for x in objc_items if x["kind"] == "METH"]
+            elif mode == "4":
+                objc_items = [x for x in objc_items if x["kind"] == "CSTR"]
+            items.extend(objc_items)
+
+        if not items:
+            color_print(t("hp_recon_empty"), 'yellow')
+            return
+
+        color_print(t("hp_recon_loaded", n=len(items)), 'green')
+        query = ask_input(t("hp_recon_filter"), "").strip()
+        if query:
+            q_low = query.lower()
+            filtered = [x for x in items if q_low in x["name"].lower()]
+        else:
+            filtered = items
+
+        if not filtered:
+            color_print(t("hp_no_matches"), 'yellow')
+            return
+
+        page_size = 20
+        page = 0
+        total = len(filtered)
+        total_pages = (total + page_size - 1) // page_size
+
+        while True:
+            start = page * page_size
+            end = min(start + page_size, total)
+            color_print(t("hp_recon_page", a=start + 1, b=end, tot=total, p=page + 1, ptot=total_pages), 'cyan')
+
+            for idx in range(start, end):
+                it = filtered[idx]
+                va_str = f"0x{it['va']:X}" if it["va"] else "external"
+                off_str = f"0x{it['offset']:08X}" if it["offset"] is not None else "-"
+                color_print(f"  #{idx + 1:<4} [{it['kind']:<5}] {it['name']}", 'white')
+                print(f"          VA: {va_str}  |  Offset: {off_str}")
+
+            print("")
+            print(t("hp_recon_nav"))
+            cmd = ask_input(t("hp_cmd"), "n" if end < total else "0").strip().lower()
+            if cmd in ("0", "q"):
+                break
+            elif (cmd in ("n", "")) and end < total:
+                page += 1
+            elif cmd == "p" and page > 0:
+                page -= 1
+            elif cmd == "s":
+                new_q = ask_input(t("hp_recon_filter"), "").strip()
+                if new_q:
+                    ql = new_q.lower()
+                    filtered = [x for x in items if ql in x["name"].lower()]
+                else:
+                    filtered = items
+                total = len(filtered)
+                if total == 0:
+                    color_print(t("hp_no_matches"), 'yellow')
+                    filtered = items
+                    total = len(filtered)
+                total_pages = (total + page_size - 1) // page_size
+                page = 0
+            elif cmd.startswith("x"):
+                rest = cmd[1:].strip()
+                if not rest.isdigit():
+                    color_print(t("hp_bad_choice"), 'yellow')
+                    continue
+                x_num = int(rest)
+                if not (1 <= x_num <= total):
+                    color_print(t("hp_num_oob"), 'red')
+                    continue
+                it = filtered[x_num - 1]
+                if not it["va"]:
+                    color_print(t("hp_recon_no_addr"), 'yellow')
+                    continue
+                self._show_xrefs_browser(it["name"], it["va"], arch_name, arch_offset, sym_index=sym_index)
+            elif cmd.startswith("d"):
+                rest = cmd[1:].strip()
+                if not rest.isdigit():
+                    color_print(t("hp_bad_choice"), 'yellow')
+                    continue
+                d_num = int(rest)
+                if not (1 <= d_num <= total):
+                    color_print(t("hp_num_oob"), 'red')
+                    continue
+                it = filtered[d_num - 1]
+                if it["kind"] != "SYM":
+                    color_print(t("hp_recon_not_code"), 'yellow')
+                    continue
+                if not it["va"] or it["offset"] is None:
+                    color_print(t("hp_recon_no_addr"), 'yellow')
+                    continue
+                self._disassemble_view(it["offset"], arch_name, arch_offset)
+            else:
+                patch_num = None
+                if cmd.isdigit():
+                    patch_num = int(cmd)
+                elif cmd.startswith("p"):
+                    rest = cmd[1:].strip()
+                    if rest.isdigit():
+                        patch_num = int(rest)
+
+                if patch_num is None:
+                    color_print(t("hp_bad_choice"), 'yellow')
+                    continue
+
+                if not (1 <= patch_num <= total):
+                    color_print(t("hp_num_oob"), 'red')
+                    continue
+
+                it = filtered[patch_num - 1]
+                if it["kind"] != "SYM":
+                    color_print(t("hp_recon_not_code"), 'yellow')
+                    continue
+                if not it["va"] or it["offset"] is None:
+                    color_print(t("hp_recon_no_addr"), 'yellow')
+                    continue
+
+                color_print(
+                    t("hp_recon_patch_target", name=it["name"], va=it["va"], off=it["offset"]),
+                    'cyan'
+                )
+                self._apply_arm64_preset_at(it["offset"], it["va"], arch_name, arch_offset)
+
     def _va_arm64_helper(self) -> None:
         macho_info = MachOAnalyzer.check_info(self.selected_file)
         if not macho_info:
@@ -207,6 +731,9 @@ class InteractiveCli:
             print(t("hp_va_m1"))
             print(t("hp_va_m2"))
             print(t("hp_va_m3"))
+            print(t("hp_va_m4"))
+            print(t("hp_va_m5"))
+            print(t("hp_va_m6"))
             print(t("hp_m0"))
             print("")
 
@@ -244,100 +771,25 @@ class InteractiveCli:
                     color_print(t("hp_err", err=e), 'red')
 
             elif sub == "3":
-                print(t("hp_va_target_type"))
-                print(t("hp_va_t1"))
-                print(t("hp_va_t2"))
-                t_mode = ask_input(t("hp_mode"), "1")
+                target_offset, va_val = self._prompt_va_or_offset(arch_offset)
+                if target_offset is not None:
+                    self._apply_arm64_preset_at(target_offset, va_val, arch_name, arch_offset)
 
-                va_val = None
-                target_offset = None
-                try:
-                    if t_mode == "1":
-                        va_in = ask_input(t("hp_va_enter_va"))
-                        if not va_in:
-                            continue
-                        va_val = self._parse_addr_input(va_in, default_hex=True)
-                        target_offset = MachOAnalyzer.va_to_offset(self.selected_file, va_val, arch_offset)
-                        if target_offset is None:
-                            color_print(t("hp_va_not_found"), 'red')
-                            continue
-                        color_print(t("hp_va_res_off", va=va_val, off=target_offset), 'cyan')
-                    else:
-                        off_in = ask_input(t("hp_va_enter_off"))
-                        if not off_in:
-                            continue
-                        target_offset = self._parse_addr_input(off_in, default_hex=True)
-                except Exception as e:
-                    color_print(t("hp_err", err=e), 'red')
+            elif sub == "4":
+                self._recon_symbols_and_objc(arch_name, arch_offset)
+
+            elif sub == "5":
+                target_offset, _ = self._prompt_va_or_offset(arch_offset)
+                if target_offset is not None:
+                    self._disassemble_view(target_offset, arch_name, arch_offset)
+
+            elif sub == "6":
+                va_in = ask_input(t("hp_va_enter_va"))
+                if not va_in:
                     continue
-
-                print("")
-                print(t("hp_arm_presets"))
-                print("  1) RET             (C0 03 5F D6)")
-                print("  2) NOP             (1F 20 03 D5)")
-                print("  3) RETURN TRUE (1) (20 00 80 52 C0 03 5F D6)")
-                print("  4) RETURN FALSE(0) (00 00 80 52 C0 03 5F D6)")
-                print(t("hp_arm_p5"))
-                preset = ask_input(t("hp_choice"), "1")
-
-                if preset == "1":
-                    bytes_hex = "C0035FD6"
-                elif preset == "2":
-                    bytes_hex = "1F2003D5"
-                elif preset == "3":
-                    bytes_hex = "20008052C0035FD6"
-                elif preset == "4":
-                    bytes_hex = "00008052C0035FD6"
-                elif preset == "5":
-                    num_in = ask_input(t("hp_arm_int_prompt"), "999999")
-                    try:
-                        iv = int(num_in, 0)
-                        bytes_hex = _encode_arm64_return_int32(iv)
-                    except ValueError:
-                        color_print(t("hp_bad_fmt"), 'red')
-                        continue
-                else:
-                    color_print(t("hp_bad_choice"), 'red')
-                    continue
-
                 try:
-                    rep_len = len(HexUtils.hex_to_bytes(bytes_hex))
-                    with open(self.selected_file, 'rb') as f:
-                        f.seek(target_offset)
-                        old_bytes = f.read(rep_len)
-                    if len(old_bytes) < rep_len:
-                        color_print(t("hp_off_oob", off=target_offset, size=os.path.getsize(self.selected_file)), 'red')
-                        continue
-
-                    color_print(f"  Offset: 0x{target_offset:08X}", 'cyan')
-                    color_print(f"  Old:    {HexUtils.bytes_to_hex(old_bytes)}", 'red')
-                    color_print(f"  New:    {HexUtils.bytes_to_hex(HexUtils.hex_to_bytes(bytes_hex))}", 'green')
-
-                    if not ask_yes_no(t("hp_confirm_off", off=target_offset), default=True):
-                        continue
-
-                    changes = self.engine.apply_offset(self.selected_file, target_offset, bytes_hex, dry_run=False)
-                    if changes:
-                        self.engine.undo_mgr.save_transaction([{"file": self.selected_file, "changes": changes}])
-                        if va_val is not None:
-                            patch_obj = {
-                                "type": "va",
-                                "file": os.path.basename(self.selected_file),
-                                "arch": arch_name,
-                                "address": f"0x{va_val:X}",
-                                "bytes": bytes_hex,
-                            }
-                        else:
-                            patch_obj = {
-                                "type": "offset",
-                                "file": os.path.basename(self.selected_file),
-                                "offset": f"0x{target_offset:08X}",
-                                "bytes": bytes_hex,
-                            }
-                        self.current_patch = patch_obj
-                        self.patches_list.append(patch_obj)
-                        self.has_changes = True
-                        color_print(t("hp_replaced"), 'green')
+                    va_val = self._parse_addr_input(va_in, default_hex=True)
+                    self._show_xrefs_browser(f"0x{va_val:X}", va_val, arch_name, arch_offset)
                 except Exception as e:
                     color_print(t("hp_err", err=e), 'red')
 
@@ -904,6 +1356,9 @@ class InteractiveCli:
             color_print(t("hp_found_n", n=len(offsets)), 'green')
             self.offsets = offsets
             self.search_bytes = search_bytes_lower
+            self.use_mask = False
+            self.mask_values = None
+            self.mask_bits = None
             self._show_all_offsets()
             return
         else:
@@ -931,6 +1386,9 @@ class InteractiveCli:
         color_print(t("hp_found_n", n=len(offsets)), 'green')
         self.offsets = offsets
         self.search_bytes = search_bytes
+        self.use_mask = False
+        self.mask_values = None
+        self.mask_bits = None
         self._show_all_offsets()
 
     def _show_all_offsets(self) -> None:
@@ -1107,6 +1565,9 @@ class InteractiveCli:
                                     continue
                                 search_bytes = HexUtils.hex_to_bytes(hex_str)
                                 self.search_bytes = search_bytes
+                                self.use_mask = False
+                                self.mask_values = None
+                                self.mask_bits = None
 
                                 offsets = []
                                 pos = 0
@@ -1142,6 +1603,9 @@ class InteractiveCli:
                         elif nav.lower() == "c":
                             self.offsets = []
                             self.search_bytes = None
+                            self.use_mask = False
+                            self.mask_values = None
+                            self.mask_bits = None
                             color_print(t("hp_dump_hl_clr"), 'yellow')
                             color_print("  " + "=" * 65, 'yellow')
                             continue
@@ -1462,6 +1926,9 @@ class InteractiveCli:
             color_print(t("hp_found_n", n=len(offsets)), 'green')
             self.offsets = offsets
             self.search_bytes = search_bytes_lower
+            self.use_mask = False
+            self.mask_values = None
+            self.mask_bits = None
             self._show_all_offsets()
 
             selected = self._select_matches_for_replace()
@@ -1547,6 +2014,9 @@ class InteractiveCli:
         color_print(t("hp_found_n", n=len(offsets)), 'green')
         self.offsets = offsets
         self.search_bytes = search_bytes
+        self.use_mask = False
+        self.mask_values = None
+        self.mask_bits = None
         self._show_all_offsets()
 
         selected = self._select_matches_for_replace()
@@ -1754,7 +2224,7 @@ class InteractiveCli:
 
         name_prompt = t("hp_save_name_prompt")
         if name_prompt == "hp_save_name_prompt":
-            name_prompt = "Имя файла JSON" if get_lang() == "ru" else "JSON filename"
+            name_prompt = "Имя файла JSON" if get_lang() == "ru" else "JSON filename"
 
         name_input = ask_input(name_prompt, default_name)
         if not name_input:
@@ -1877,6 +2347,9 @@ class InteractiveCli:
                 color_print(t("hp_sp_empty_in"), 'red')
                 return
             self.search_bytes = search_raw.encode('utf-8')
+            self.use_mask = False
+            self.mask_values = None
+            self.mask_bits = None
         elif mode == "2":
             is_hex, use_mask = True, True
             color_print(t("hp_sp_mask_hint"), 'yellow')
@@ -1887,6 +2360,9 @@ class InteractiveCli:
             try:
                 values, masks = HexUtils.parse_wildcards(search_raw)
                 self.search_bytes = bytes(values)
+                self.use_mask = True
+                self.mask_values = values
+                self.mask_bits = masks
             except Exception as e:
                 color_print(t("hp_err", err=e), 'red')
                 return
@@ -1898,6 +2374,9 @@ class InteractiveCli:
                 return
             try:
                 self.search_bytes = HexUtils.hex_to_bytes(search_raw)
+                self.use_mask = False
+                self.mask_values = None
+                self.mask_bits = None
             except Exception as e:
                 color_print(t("hp_err", err=e), 'red')
                 return
@@ -2190,6 +2669,15 @@ class InteractiveCli:
             color_print(t("hp_err", err=e), 'red')
 
     def _find_matches(self) -> List[int]:
+        if self.use_mask and self.mask_values is not None and self.mask_bits is not None:
+            return MaskSearcher.find_matches(
+                self.selected_file,
+                self.search_bytes,
+                use_mask=True,
+                values=self.mask_values,
+                masks=self.mask_bits,
+            )
+
         with open(self.selected_file, 'rb') as f:
             with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
                 off = 0
