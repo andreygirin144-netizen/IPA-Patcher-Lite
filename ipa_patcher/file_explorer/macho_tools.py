@@ -6,14 +6,22 @@ from core import (
     is_macho_binary, get_load_dylibs, inject_lc_load_dylib,
     get_macho_summary, safe_patch_dylib_path, weaken_load_dylib,
     get_rpaths, inject_rpath,
-    is_aslr_enabled, remove_aslr, has_code_signature, strip_code_signature,
-    adhoc_sign_binary,
+    get_binary_bitness, is_aslr_enabled, remove_aslr,
+    has_code_signature, strip_code_signature, adhoc_sign_binary,
     LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_LOAD_UPWARD_DYLIB,
 )
 from hex_patcher import start_hex_patcher
-from i18n import t
+from i18n import t, get_lang
 from .backups import backup_file, restore_backup, rollback_after_failed_patch, find_backups
 from .utils import format_file_size
+
+
+def _tr(key, ru_text, en_text, **kwargs):
+    val = t(key, **kwargs)
+    if val == key:
+        tpl = ru_text if get_lang() == "ru" else en_text
+        return tpl.format(**kwargs) if kwargs else tpl
+    return val
 
 
 def parse_number_input(input_str: str, max_value: int) -> list:
@@ -100,6 +108,9 @@ def handle_macho_file(file_path: str) -> tuple:
     changes_summary = []
 
     while True:
+        bitness = get_binary_bitness(file_path)
+        is_32bit_only = bitness.get("is_32bit_only", False)
+
         color_print(t("fe_mt_hdr", name=os.path.basename(file_path)), 'cyan')
         print("=" * 49)
         print(t("fe_mt_m1"))
@@ -110,7 +121,15 @@ def handle_macho_file(file_path: str) -> tuple:
         print(t("fe_mt_m6"))
         print(t("fe_mt_m7"))
         print(t("fe_mt_m8"))
-        print(t("fe_mt_m9"))
+        if is_32bit_only:
+            print(t("fe_mt_m9"))
+        else:
+            lock_tag = _tr(
+                "fe_mt_aslr_locked_tag",
+                " [ЗАБЛОКИРОВАНО: только для 32-bit]",
+                " [LOCKED: 32-bit only]"
+            )
+            print(t("fe_mt_m9") + lock_tag)
         print(t("fe_mt_m10"))
         print(t("fe_mt_m11"))
         print(t("fe_fa_act_0"))
@@ -549,10 +568,20 @@ def handle_macho_file(file_path: str) -> tuple:
                     cleanup_old_backups(file_path, keep_latest=True)
 
         elif choice == "9":
+            if not is_32bit_only:
+                color_print(
+                    _tr(
+                        "fe_mt_aslr_32bit_only",
+                        "[ПРЕДОХРАНИТЕЛЬ] Удаление ASLR (MH_PIE) заблокировано для 64-bit / универсальных бинарников! Работает только для 32-bit приложений.",
+                        "[SAFETY GUARD] ASLR (MH_PIE) removal is blocked for 64-bit / universal binaries! Only 32-bit apps are allowed."
+                    ),
+                    'red'
+                )
+                continue
             if not is_aslr_enabled(file_path):
                 color_print(t("fe_mt_aslr_already"), 'green')
                 continue
-            if not ask_yes_no(t("fe_mt_aslr_q"), default=True):
+            if not ask_yes_no(t("fe_mt_aslr_q"), default=False):
                 continue
             backup_info = backup_file(file_path)
             if not backup_info:
