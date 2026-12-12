@@ -56,6 +56,7 @@ from core.macho import (
     list_all_archs,
     thin_binary_to_arm64,
     get_macho_summary,
+    get_binary_bitness,
     is_aslr_enabled,
     remove_aslr,
     has_code_signature,
@@ -108,6 +109,14 @@ substrate_mode = 'active'
 custom_substrate_path = None
 use_rpath = False
 use_loader_path = False
+
+
+def _tr(key, ru_text, en_text, **kwargs):
+    val = t(key, **kwargs)
+    if val == key:
+        tpl = ru_text if get_lang() == "ru" else en_text
+        return tpl.format(**kwargs) if kwargs else tpl
+    return val
 
 
 def _parse_cli_args():
@@ -1824,6 +1833,7 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                         color_print(t("bak_all_done", count=restored_count), 'green')
                         modified = True
                         changes["restored_backups"] = True
+                        changes.pop("adhoc_signed", None)
                     else:
                         color_print(t("bak_nothing"), 'yellow')
                 else:
@@ -1849,6 +1859,7 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                                             restored_any = True
                                             modified = True
                                             changes["restored_backups"] = True
+                                            changes.pop("adhoc_signed", None)
                                         except Exception as e:
                                             color_print(t("bak_restore_err", err=e), 'red')
                                 else:
@@ -1958,20 +1969,82 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
 
             aslr_on = is_aslr_enabled(main_exec)
             sig_on = has_code_signature(main_exec)
+            bitness = get_binary_bitness(main_exec)
+            is_32bit_only = bitness.get("is_32bit_only", False)
+
+            if is_32bit_only:
+                arch_label = "32-bit"
+            elif bitness.get("has_32") and bitness.get("has_64"):
+                arch_label = "FAT 32+64-bit"
+            else:
+                arch_label = "64-bit"
 
             color_print(t("mo_hdr", name=os.path.basename(main_exec)), 'cyan')
+            print(_tr("mo_arch_status", "  Архитектура: {arch}", "  Architecture: {arch}", arch=arch_label))
             print(t("mo_aslr_status", val=t("yes") if aslr_on else t("no")))
             print(t("mo_sig_status", val=t("yes") if sig_on else t("no")))
             print("")
-            print(t("mo_m1"))
+            if is_32bit_only:
+                print(t("mo_m1"))
+            else:
+                lock_tag = _tr(
+                    "mo_aslr_locked_tag",
+                    " [ЗАБЛОКИРОВАНО: только 32-bit]",
+                    " [LOCKED: 32-bit only]",
+                )
+                print(t("mo_m1") + lock_tag)
             print(t("mo_m2"))
-            print(t("mo_m3"))
+            if is_32bit_only:
+                print(t("mo_m3"))
+            else:
+                print(t("mo_m3") + lock_tag)
             print(t("mo_m4"))
             print(t("fe_back_0"))
 
             mo_choice = ask_input(t("your_choice"), "0")
             if mo_choice == "0":
                 continue
+
+            run_aslr = mo_choice in ("1", "3")
+            run_strip = mo_choice in ("2", "3")
+
+            if run_aslr and not is_32bit_only:
+                color_print(
+                    _tr(
+                        "mo_aslr_32bit_only",
+                        "[ПРЕДОХРАНИТЕЛЬ] Удаление ASLR (MH_PIE) заблокировано для 64-bit / универсальных IPA! Работает только для 32-bit приложений.",
+                        "[SAFETY GUARD] ASLR (MH_PIE) removal is blocked for 64-bit / universal IPAs! Only 32-bit apps are allowed.",
+                    ),
+                    'red'
+                )
+                run_aslr = False
+                if mo_choice == "1":
+                    continue
+                if not ask_yes_no(
+                    _tr(
+                        "mo_strip_only_q",
+                        "ASLR заблокирован. Выполнить только Strip подписи (LC_CODE_SIGNATURE)?",
+                        "ASLR is blocked. Perform Strip Code Signature only?",
+                    ),
+                    default=False
+                ):
+                    continue
+
+            if run_aslr:
+                if not aslr_on:
+                    color_print(t("mo_aslr_already"), 'yellow')
+                    run_aslr = False
+                elif not ask_yes_no(
+                    _tr(
+                        "mo_aslr_confirm_q",
+                        "Вы действительно хотите отключить ASLR (MH_PIE) в 32-bit бинарнике?",
+                        "Are you sure you want to disable ASLR (MH_PIE) in this 32-bit binary?",
+                    ),
+                    default=False
+                ):
+                    run_aslr = False
+                    if mo_choice == "1":
+                        continue
 
             os.makedirs(BACKUP_DIR, exist_ok=True)
             bak_path = os.path.join(BACKUP_DIR, f"{os.path.basename(main_exec)}.bak_macho")
@@ -1981,23 +2054,22 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                 except Exception:
                     pass
 
-            if mo_choice in ("1", "3"):
-                if not aslr_on:
-                    color_print(t("mo_aslr_already"), 'yellow')
-                elif remove_aslr(main_exec):
+            if run_aslr:
+                if remove_aslr(main_exec):
                     color_print(t("mo_aslr_ok"), 'green')
                     modified = True
                     changes["aslr_removed"] = True
                 else:
                     color_print(t("mo_aslr_err"), 'red')
 
-            if mo_choice in ("2", "3"):
+            if run_strip:
                 if not sig_on:
                     color_print(t("mo_sig_already"), 'yellow')
                 elif strip_code_signature(main_exec):
                     color_print(t("mo_sig_ok"), 'green')
                     modified = True
                     changes["sig_stripped"] = True
+                    changes.pop("adhoc_signed", None)
                 else:
                     color_print(t("mo_sig_err"), 'red')
 
@@ -2293,7 +2365,16 @@ def main():
         cleanup_backups(app_dir)
 
         if is_tipa:
-            if ask_yes_no(t("tipa_auto_adhoc_q"), default=True):
+            if changes.get("adhoc_signed"):
+                color_print(
+                    _tr(
+                        "tipa_adhoc_already",
+                        "[INFO] Ad-Hoc подпись уже выполнена (пункт 21 -> 4), повторная подпись пропущена.",
+                        "[INFO] Ad-Hoc signing already performed (option 21 -> 4), skipping prompt.",
+                    ),
+                    'green'
+                )
+            elif ask_yes_no(t("tipa_auto_adhoc_q"), default=True):
                 ent_data = None
                 ent_path = os.path.join(app_dir, "entitlements.plist")
                 if os.path.isfile(ent_path):
