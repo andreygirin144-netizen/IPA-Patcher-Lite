@@ -144,6 +144,35 @@ def is_fat_binary(binary_path):
         return False
 
 
+def get_binary_bitness(binary_path):
+    info = {"has_32": False, "has_64": False, "is_32bit_only": False}
+    try:
+        with open(binary_path, 'rb') as f:
+            data = f.read()
+        if len(data) < 4:
+            return info
+        magic_be = struct.unpack_from('>I', data, 0)[0]
+        if magic_be in (FAT_MAGIC, FAT_CIGAM, FAT_MAGIC_64, FAT_CIGAM_64):
+            for s in get_arch_slices(data):
+                off = s['offset']
+                if off + 4 <= len(data):
+                    sm = struct.unpack_from('<I', data, off)[0]
+                    if sm in (MH_MAGIC_32, MH_CIGAM_32):
+                        info["has_32"] = True
+                    elif sm in (MH_MAGIC_64, MH_CIGAM_64):
+                        info["has_64"] = True
+        else:
+            magic_le = struct.unpack_from('<I', data, 0)[0]
+            if magic_le in (MH_MAGIC_32, MH_CIGAM_32):
+                info["has_32"] = True
+            elif magic_le in (MH_MAGIC_64, MH_CIGAM_64):
+                info["has_64"] = True
+        info["is_32bit_only"] = info["has_32"] and not info["has_64"]
+    except Exception:
+        pass
+    return info
+
+
 def thin_binary_to_arm64(binary_path):
     try:
         with open(binary_path, 'rb') as f:
@@ -811,9 +840,9 @@ def _remove_aslr_in_slice(data, offset):
     if offset + 28 > len(data):
         return False
     magic = struct.unpack_from('<I', data, offset)[0]
-    if magic not in (MH_MAGIC_64, MH_CIGAM_64, MH_MAGIC_32, MH_CIGAM_32):
+    if magic not in (MH_MAGIC_32, MH_CIGAM_32):
         return False
-    endian = '>' if magic in (MH_CIGAM_64, MH_CIGAM_32) else '<'
+    endian = '>' if magic == MH_CIGAM_32 else '<'
     flags = struct.unpack_from(endian + 'I', data, offset + 24)[0]
     if not (flags & MH_PIE):
         return False
@@ -839,6 +868,15 @@ def is_aslr_enabled(binary_path):
 
 def remove_aslr(binary_path):
     try:
+        bitness = get_binary_bitness(binary_path)
+        if not bitness["is_32bit_only"]:
+            log_message(
+                f"ASLR removal blocked for {os.path.basename(binary_path)}: "
+                f"only 32-bit binaries are supported (has_32={bitness['has_32']}, has_64={bitness['has_64']})",
+                'WARN'
+            )
+            return False
+
         with open(binary_path, 'rb') as f:
             data = bytearray(f.read())
         if len(data) < 28:
