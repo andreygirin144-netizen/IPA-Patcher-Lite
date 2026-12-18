@@ -1,6 +1,12 @@
 # -*- coding: utf-8 -*-
 import os
 import sys
+
+_PROJECT_MODULES = ('core', 'hex_patcher', 'file_explorer', 'icon_tools', 'utils', 'i18n')
+for _mod in list(sys.modules.keys()):
+    if any(_mod == _p or _mod.startswith(_p + '.') for _p in _PROJECT_MODULES):
+        del sys.modules[_mod]
+
 import shutil
 import logging
 import tempfile
@@ -126,7 +132,7 @@ def _parse_cli_args():
     return args
 
 
-def sync_plist_after_icon_change(app_dir, plist_data, changes, info_plist_path):
+def sync_plist_after_icon_change(app_dir, plist_data, changes, info_plist_path, pre_icon_build=None):
     try:
         with open(os.path.join(app_dir, "Info.plist"), 'rb') as f:
             new_plist = plistlib.load(f)
@@ -138,8 +144,13 @@ def sync_plist_after_icon_change(app_dir, plist_data, changes, info_plist_path):
         if 'name' in changes:
             new_plist["CFBundleDisplayName"] = changes.get('name')
             new_plist["CFBundleName"] = changes.get('name')
-        if 'build' in changes:
+
+        disk_build = new_plist.get("CFBundleVersion")
+        if pre_icon_build is not None and disk_build and disk_build != pre_icon_build:
+            changes['build'] = disk_build
+        elif 'build' in changes:
             new_plist["CFBundleVersion"] = changes.get('build')
+
         if 'version_old' in changes and 'version' in changes:
             new_plist["CFBundleShortVersionString"] = changes.get('version')
 
@@ -280,6 +291,8 @@ def _is_plain_text_content(file_path, content):
 
 
 def deep_patch_string_in_bundle(app_dir, old_str, new_str, desc="string"):
+    if not old_str:
+        return False
     old_str = str(old_str) if not isinstance(old_str, str) else old_str
     new_str = str(new_str) if not isinstance(new_str, str) else new_str
 
@@ -596,6 +609,8 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                     except Exception as e:
                         log_message(f"Failed to save plist before icon replacement: {e}", 'WARN')
 
+                pre_icon_build = plist_data.get("CFBundleVersion")
+
                 color_print(t("icon_method_title"), 'cyan')
                 print(t("icon_m1"))
                 print(t("icon_m2"))
@@ -614,8 +629,8 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                     success = replace_icon_with_priority(app_dir, img_path, remove_assets, auto_increment)
                 elif method == "2":
                     color_print(t("icon_m2_log"), 'blue')
-                    from icon_tools import patch_boms_icon
-                    success = patch_boms_icon(os.path.join(app_dir, "Assets.car"))
+                    from icon_tools import try_patch_boms_icon
+                    success = try_patch_boms_icon(app_dir)
                     if success:
                         color_print(t("icon_m2_ok"), 'green')
                 elif method == "3":
@@ -642,7 +657,9 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                     changes["icon"] = True
                     modified = True
 
-                    plist_data = sync_plist_after_icon_change(app_dir, plist_data, changes, info_plist_path)
+                    plist_data = sync_plist_after_icon_change(
+                        app_dir, plist_data, changes, info_plist_path, pre_icon_build=pre_icon_build
+                    )
                     color_print(t("icon_ok"), 'green')
                 else:
                     color_print(t("icon_fail"), 'red')
@@ -670,7 +687,7 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
 
             valid_tweak_paths = []
             for tp in tweak_paths:
-                if tp.endswith('.dylib'):
+                if tp.lower().endswith('.dylib'):
                     try:
                         with open(tp, 'rb') as f:
                             magic = f.read(4)
@@ -1343,7 +1360,7 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                 color_print(t("sub_pick_file"), 'blue')
                 picked = pick_substrate_file()
                 if picked and os.path.exists(picked):
-                    if picked.endswith('.dylib'):
+                    if picked.lower().endswith('.dylib'):
                         target_file = os.path.join(assets_dir, os.path.basename(picked))
                         shutil.copy2(picked, target_file)
                         os.chmod(target_file, 0o755)
@@ -2012,7 +2029,7 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                 color_print(
                     _tr(
                         "mo_aslr_32bit_only",
-                        "[ПРЕДОХРАНИТЕЛЬ] Удаление ASLR (MH_PIE) заблокировано для 64-bit / универсальных IPA! Работает только для 32-bit приложений.",
+                        "[ПРЕДОХРАНИТЕЛЬ] Удаление ASLR (MH_PIE) заблокировано для 64-bit / универсальных IPA! Работает только для 32-bit приложений.",
                         "[SAFETY GUARD] ASLR (MH_PIE) removal is blocked for 64-bit / universal IPAs! Only 32-bit apps are allowed.",
                     ),
                     'red'
@@ -2037,7 +2054,7 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                 elif not ask_yes_no(
                     _tr(
                         "mo_aslr_confirm_q",
-                        "Вы действительно хотите отключить ASLR (MH_PIE) в 32-bit бинарнике?",
+                        "Вы действительно хотите отключить ASLR (MH_PIE) в 32-bit бинарнике?",
                         "Are you sure you want to disable ASLR (MH_PIE) in this 32-bit binary?",
                     ),
                     default=False
@@ -2181,13 +2198,13 @@ def clean_non_standard_dirs(app_dir):
 
 
 def update_ext_bundle_id(plist_path, old_parent, new_parent):
-    if not os.path.isfile(plist_path):
+    if not old_parent or not new_parent or not os.path.isfile(plist_path):
         return
     try:
         ext_plist = load_plist(plist_path)
         current = ext_plist.get("CFBundleIdentifier", "")
-        if current and isinstance(current, str) and current.startswith(old_parent):
-            new_id = current.replace(old_parent, new_parent, 1)
+        if current and isinstance(current, str) and (current == old_parent or current.startswith(old_parent + ".")):
+            new_id = new_parent + current[len(old_parent):]
             ext_plist["CFBundleIdentifier"] = new_id
             save_plist(ext_plist, plist_path)
             log_message(f"Extension Bundle ID updated: {current} -> {new_id}", 'INFO')
@@ -2300,7 +2317,7 @@ def main():
 
         new_bundle_id = updated_plist.get("CFBundleIdentifier", original_bundle_id)
 
-        if new_bundle_id != original_bundle_id:
+        if original_bundle_id and new_bundle_id and new_bundle_id != original_bundle_id:
             color_print(t("updating_appex"), 'blue')
 
             plugins_path = os.path.join(app_dir, "PlugIns")
@@ -2316,11 +2333,19 @@ def main():
                 for item in os.listdir(watch_path):
                     if item.endswith(".app"):
                         item_name = sanitize_filename(item)
-                        watch_plist = os.path.join(watch_path, item_name, "Info.plist")
+                        watch_app_dir = os.path.join(watch_path, item_name)
+                        watch_plist = os.path.join(watch_app_dir, "Info.plist")
                         update_ext_bundle_id(watch_plist, original_bundle_id, new_bundle_id)
+                        w_plugins = os.path.join(watch_app_dir, "PlugIns")
+                        if os.path.isdir(w_plugins):
+                            for w_ext in os.listdir(w_plugins):
+                                if w_ext.endswith(".appex"):
+                                    w_ext_plist = os.path.join(w_plugins, sanitize_filename(w_ext), "Info.plist")
+                                    update_ext_bundle_id(w_ext_plist, original_bundle_id, new_bundle_id)
 
             for root, dirs, _ in os.walk(app_dir):
-                if "PlugIns" in root or "Watch" in root:
+                rel_parts = os.path.relpath(root, app_dir).split(os.sep)
+                if "PlugIns" in rel_parts or "Watch" in rel_parts:
                     continue
                 for d in dirs:
                     if d.endswith(".appex"):
