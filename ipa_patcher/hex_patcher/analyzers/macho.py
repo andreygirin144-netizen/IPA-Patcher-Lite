@@ -33,8 +33,8 @@ class MachOAnalyzer:
                         cpu_type = struct.unpack(f'{endian}I', f.read(4))[0]
                         cpu_subtype = struct.unpack(f'{endian}I', f.read(4))[0]
                         offset = struct.unpack(f'{endian}I', f.read(4))[0]
-                        f.read(4)  # size
-                        f.read(4)  # align
+                        f.read(4)
+                        f.read(4)
 
                         archs.append(MachOAnalyzer._cpu_name(cpu_type, cpu_subtype))
                         offsets.append(offset)
@@ -305,12 +305,12 @@ class MachOAnalyzer:
                         break
                     cmd, cmdsize = struct.unpack(f'{endian}II', cmd_data)
 
-                    if cmd == 0x02 and cmdsize >= 24:  # LC_SYMTAB
+                    if cmd == 0x02 and cmdsize >= 24:
                         symoff, nsyms, stroff, strsize = struct.unpack(f'{endian}IIII', f.read(16))
-                    elif cmd == 0x0B and cmdsize >= 64:  # LC_DYSYMTAB
+                    elif cmd == 0x0B and cmdsize >= 64:
                         f.seek(cmd_start + 56)
                         ind_off, n_ind = struct.unpack(f'{endian}II', f.read(8))
-                    elif cmd == 0x80000034 and cmdsize >= 16:  # LC_DYLD_CHAINED_FIXUPS
+                    elif cmd == 0x80000034 and cmdsize >= 16:
                         fixups_off, fixups_size = struct.unpack(f'{endian}II', f.read(8))
                     elif is_64 and cmd == 0x19 and cmdsize >= 72:
                         f.seek(cmd_start + 64)
@@ -907,7 +907,7 @@ class MachOAnalyzer:
                                 refs[sec_addr + pos] = f'@selector("{raw_strings[t_va]}")'
                             elif ext_nm:
                                 refs[sec_addr + pos] = f'@selector("{ext_nm}")'
-                    else:  # __objc_classrefs, __objc_superrefs
+                    else:
                         for pos in range(0, len(sec_raw) - ptr_sz + 1, ptr_sz):
                             ptr = struct.unpack_from(ptr_fmt_char, sec_raw, pos)[0]
                             t_va, ext_nm = _resolve_ptr(ptr, p_fmt)
@@ -1203,7 +1203,6 @@ class MachOAnalyzer:
                         cur_va = sec_addr + idx * 4
                         cur_off = sec_off + idx * 4
 
-                        # ADRP
                         if (insn & 0x9F000000) == 0x90000000:
                             immlo = (insn >> 29) & 0x3
                             immhi = (insn >> 5) & 0x7FFFF
@@ -1213,7 +1212,6 @@ class MachOAnalyzer:
                                 adrp_pages[rd] = ((cur_va & ~0xFFF) + (imm << 12), idx)
                             continue
 
-                        # ADR
                         if (insn & 0x9F000000) == 0x10000000:
                             immlo = (insn >> 29) & 0x3
                             immhi = (insn >> 5) & 0x7FFFF
@@ -1234,7 +1232,6 @@ class MachOAnalyzer:
                                     return xrefs
                             continue
 
-                        # ADD Xd, Xn, #imm12 (sh=0)
                         if (insn & 0xFF800000) == 0x91000000:
                             imm12 = (insn >> 10) & 0xFFF
                             rn = (insn >> 5) & 0x1F
@@ -1257,7 +1254,6 @@ class MachOAnalyzer:
                             adrp_pages.pop(rd, None)
                             continue
 
-                        # LDR Xt, [Xn, #imm12]
                         if (insn & 0xFFC00000) == 0xF9400000:
                             imm12 = ((insn >> 10) & 0xFFF) << 3
                             rn = (insn >> 5) & 0x1F
@@ -1280,7 +1276,6 @@ class MachOAnalyzer:
                             adrp_pages.pop(rt, None)
                             continue
 
-                        # B / BL
                         if (insn & 0x7C000000) == 0x14000000:
                             imm26 = _sign_extend(insn & 0x03FFFFFF, 26) << 2
                             if cur_va + imm26 == target_va:
@@ -1295,7 +1290,6 @@ class MachOAnalyzer:
                                     return xrefs
                             continue
 
-                        # B.cond / CBZ / CBNZ
                         if (insn & 0xFF000010) == 0x54000000 or (insn & 0x7E000000) == 0x34000000:
                             imm19 = _sign_extend((insn >> 5) & 0x7FFFF, 19) << 2
                             if cur_va + imm19 == target_va:
@@ -1313,7 +1307,6 @@ class MachOAnalyzer:
                                     return xrefs
                             continue
 
-                        # TBZ / TBNZ
                         if (insn & 0x7E000000) == 0x36000000:
                             imm14 = _sign_extend((insn >> 5) & 0x3FFF, 14) << 2
                             if cur_va + imm14 == target_va:
@@ -1328,7 +1321,6 @@ class MachOAnalyzer:
                                     return xrefs
                             continue
 
-                        # LDR literal
                         if (insn & 0x3F000000) == 0x18000000:
                             imm19 = _sign_extend((insn >> 5) & 0x7FFFF, 19) << 2
                             if cur_va + imm19 in target_map:
