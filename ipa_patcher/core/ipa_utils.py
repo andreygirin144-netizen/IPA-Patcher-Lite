@@ -101,7 +101,48 @@ def _is_safe_zip_path(member_name, dest_dir):
     return real_target == real_dest or real_target.startswith(real_dest + os.sep)
 
 
+def _is_zip_symlink(info):
+    return ((info.external_attr >> 16) & 0xF000) == 0xA000
+
+
+def _collect_zip_entries(source_dir):
+    entries = []
+    for root, dirs, files in os.walk(source_dir, followlinks=False):
+        dirs[:] = [d for d in dirs if d != '__MACOSX']
+        for d in dirs:
+            full_d = os.path.join(root, d)
+            if os.path.islink(full_d):
+                arcname = os.path.relpath(full_d, source_dir)
+                entries.append((full_d, arcname))
+        for f in files:
+            if f == '.DS_Store' or f.startswith('._'):
+                continue
+            full_f = os.path.join(root, f)
+            arcname = os.path.relpath(full_f, source_dir)
+            entries.append((full_f, arcname))
+    return entries
+
+
 def _write_file_to_zip(zf, full_path, arcname, compress_type, compresslevel=6):
+    arcname = arcname.replace(os.sep, '/')
+
+    if os.path.islink(full_path):
+        st = os.lstat(full_path)
+        try:
+            dt = time.localtime(st.st_mtime)[:6]
+            if dt[0] < 1980:
+                dt = (1980, 1, 1, 0, 0, 0)
+        except Exception:
+            dt = (1980, 1, 1, 0, 0, 0)
+
+        link_target = os.readlink(full_path)
+        info = zipfile.ZipInfo(arcname, date_time=dt)
+        info.create_system = 3
+        info.external_attr = ((st.st_mode & 0xFFFF) or 0o120777) << 16
+        info.compress_type = zipfile.ZIP_STORED
+        zf.writestr(info, link_target.encode('utf-8'))
+        return
+
     st = os.stat(full_path)
     try:
         dt = time.localtime(st.st_mtime)[:6]
@@ -111,6 +152,7 @@ def _write_file_to_zip(zf, full_path, arcname, compress_type, compresslevel=6):
         dt = (1980, 1, 1, 0, 0, 0)
 
     info = zipfile.ZipInfo(arcname, date_time=dt)
+    info.create_system = 3
     info.external_attr = (st.st_mode & 0xFFFF) << 16
     info.compress_type = compress_type
     info.file_size = st.st_size
@@ -125,13 +167,38 @@ def _write_file_to_zip(zf, full_path, arcname, compress_type, compresslevel=6):
         shutil.copyfileobj(fh, dest, _ZIP_STREAM_CHUNK)
 
 
+def _extract_member_safe(zf, member, dest_dir):
+    if not _is_safe_zip_path(member.filename, dest_dir):
+        return
+    if _is_zip_symlink(member):
+        target_path = os.path.join(dest_dir, member.filename)
+        target_dir = os.path.dirname(target_path)
+        if target_dir and not os.path.exists(target_dir):
+            os.makedirs(target_dir, exist_ok=True)
+        link_target = zf.read(member).decode('utf-8', errors='ignore')
+        real_dest = os.path.realpath(dest_dir)
+        real_link = os.path.realpath(os.path.join(target_dir, link_target))
+        if real_link == real_dest or real_link.startswith(real_dest + os.sep):
+            if os.path.lexists(target_path):
+                if os.path.isdir(target_path) and not os.path.islink(target_path):
+                    shutil.rmtree(target_path)
+                else:
+                    os.unlink(target_path)
+            try:
+                os.symlink(link_target, target_path)
+            except OSError:
+                with open(target_path, 'w', encoding='utf-8') as f:
+                    f.write(link_target)
+    else:
+        zf.extract(member, dest_dir)
+
+
 def extract_ipa_with_progress(ipa_path, dest_dir, delay=0.0):
     with zipfile.ZipFile(ipa_path, 'r') as zf:
         files = zf.infolist()
         pb = ProgressBar(len(files), t("iu_unpacking"))
         for member in files:
-            if _is_safe_zip_path(member.filename, dest_dir):
-                zf.extract(member, dest_dir)
+            _extract_member_safe(zf, member, dest_dir)
             if delay > 0:
                 time.sleep(delay)
             pb.update()
@@ -139,12 +206,7 @@ def extract_ipa_with_progress(ipa_path, dest_dir, delay=0.0):
 
 
 def pack_ipa_with_progress(source_dir, output_path, delay=0.0):
-    file_list = []
-    for root, _, files in os.walk(source_dir):
-        for f in files:
-            full = os.path.join(root, f)
-            arcname = os.path.relpath(full, source_dir)
-            file_list.append((full, arcname))
+    file_list = _collect_zip_entries(source_dir)
     pb = ProgressBar(len(file_list), t("iu_packing"))
     with zipfile.ZipFile(output_path, 'w', zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
         for full, arcname in file_list:
@@ -156,14 +218,8 @@ def pack_ipa_with_progress(source_dir, output_path, delay=0.0):
 
 
 def pack_ipa_with_compression(source_dir, output_path, compression=zipfile.ZIP_DEFLATED, compresslevel=6, delay=0.0):
-    file_list = []
+    file_list = _collect_zip_entries(source_dir)
     text_extensions = ('.json', '.plist', '.strings', '.xml', '.html', '.css', '.js', '.txt', '.nib', '.xib')
-
-    for root, _, files in os.walk(source_dir):
-        for f in files:
-            full = os.path.join(root, f)
-            arcname = os.path.relpath(full, source_dir)
-            file_list.append((full, arcname))
 
     pb = ProgressBar(len(file_list), t("iu_packing"))
 
@@ -189,12 +245,7 @@ def extract_tipa_with_progress(tipa_path, dest_dir, delay=0.0):
 
 
 def pack_tipa_with_progress(source_dir, output_path, delay=0.0):
-    file_list = []
-    for root, _, files in os.walk(source_dir):
-        for f in files:
-            full = os.path.join(root, f)
-            arcname = os.path.relpath(full, source_dir)
-            file_list.append((full, arcname))
+    file_list = _collect_zip_entries(source_dir)
     pb = ProgressBar(len(file_list), t("iu_packing_tipa"))
     with zipfile.ZipFile(output_path, 'w', zipfile.ZIP_STORED, allowZip64=True) as zf:
         for full, arcname in file_list:
@@ -208,21 +259,7 @@ def pack_tipa_with_progress(source_dir, output_path, delay=0.0):
 def extract_with_symlinks(zip_path, dest_dir):
     with zipfile.ZipFile(zip_path, 'r') as zf:
         for info in zf.infolist():
-            if not _is_safe_zip_path(info.filename, dest_dir):
-                continue
-            target_path = os.path.join(dest_dir, info.filename)
-            target_dir = os.path.dirname(target_path)
-            if target_dir and not os.path.exists(target_dir):
-                os.makedirs(target_dir, exist_ok=True)
-
-            if info.is_symlink():
-                link_target = zf.read(info).decode('utf-8')
-                if _is_safe_zip_path(link_target, dest_dir):
-                    if os.path.exists(target_path) or os.path.islink(target_path):
-                        os.unlink(target_path)
-                    os.symlink(link_target, target_path)
-            else:
-                zf.extract(info, dest_dir)
+            _extract_member_safe(zf, info, dest_dir)
 
 
 def copy_with_symlinks(src, dst, follow_symlinks=False):
