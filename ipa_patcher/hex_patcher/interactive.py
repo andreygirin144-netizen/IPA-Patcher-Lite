@@ -191,6 +191,12 @@ class InteractiveCli:
         print(t("hp_ed_m6"))
         print(t("hp_ed_m7"))
         print(t("hp_ed_m8"))
+        if get_lang() == "ru":
+            print("  9. Python Консоль (BinaryView API / CFG / Pseudo-C)")
+            print("  10. Запустить Python скрипт (.py плагин)")
+        else:
+            print("  9. Python Console (BinaryView API / CFG / Pseudo-C)")
+            print("  10. Run Python Script (.py plugin)")
         print(t("hp_m0"))
         print("")
 
@@ -214,6 +220,28 @@ class InteractiveCli:
             self._go_to_line()
         elif choice == "8":
             self._va_arm64_helper()
+        elif choice == "9":
+            try:
+                for m in list(sys.modules.keys()):
+                    if m.startswith(("hex_patcher.scripting", "hex_patcher.analyzers")):
+                        del sys.modules[m]
+                from .scripting import start_python_console
+                if start_python_console(self.selected_file, self.app_dir, self.engine):
+                    self.has_changes = True
+                    self._va_ann_cache_key = None
+            except Exception as e:
+                color_print(t("hp_err", err=e), 'red')
+        elif choice == "10":
+            try:
+                for m in list(sys.modules.keys()):
+                    if m.startswith(("hex_patcher.scripting", "hex_patcher.analyzers")):
+                        del sys.modules[m]
+                from .scripting import run_script_menu
+                if run_script_menu(self.selected_file, self.app_dir, self.engine):
+                    self.has_changes = True
+                    self._va_ann_cache_key = None
+            except Exception as e:
+                color_print(t("hp_err", err=e), 'red')
         else:
             color_print(t("hp_bad_choice"), 'red')
 
@@ -532,8 +560,11 @@ class InteractiveCli:
                 break
             elif cmd in ("n", "") and end < total:
                 page += 1
-            elif cmd == "p" and page > 0:
-                page -= 1
+            elif cmd == "p":
+                if page > 0:
+                    page -= 1
+                else:
+                    color_print(t("hp_dump_first"), 'yellow')
             elif cmd.startswith("d"):
                 rest = cmd[1:].strip()
                 if rest.isdigit() and 1 <= int(rest) <= total:
@@ -629,8 +660,11 @@ class InteractiveCli:
                 break
             elif (cmd in ("n", "")) and end < total:
                 page += 1
-            elif cmd == "p" and page > 0:
-                page -= 1
+            elif cmd == "p":
+                if page > 0:
+                    page -= 1
+                else:
+                    color_print(t("hp_dump_first"), 'yellow')
             elif cmd == "s":
                 new_q = ask_input(t("hp_recon_filter"), "").strip()
                 if new_q:
@@ -2224,7 +2258,7 @@ class InteractiveCli:
 
         name_prompt = t("hp_save_name_prompt")
         if name_prompt == "hp_save_name_prompt":
-            name_prompt = "Имя файла JSON" if get_lang() == "ru" else "JSON filename"
+            name_prompt = "Имя файла JSON" if get_lang() == "ru" else "JSON filename"
 
         name_input = ask_input(name_prompt, default_name)
         if not name_input:
