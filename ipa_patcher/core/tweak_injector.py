@@ -251,56 +251,56 @@ def _safe_extract_tar_archive(tar, extract_dir):
 
 
 def extract_zst(archive_path, extract_dir):
+    base = os.path.basename(archive_path)
+    if base.lower().endswith('.zst'):
+        out_name = base[:-4] or 'data.tar'
+    else:
+        out_name = base + '.tar'
+    if '.' not in out_name:
+        out_name += '.tar'
+
+    tmp_zst_dir = tempfile.mkdtemp(prefix="zst_dec_")
+    out_tar = os.path.join(tmp_zst_dir, out_name)
+
     try:
-        from . import zstd_lite
-        out_tar = archive_path.replace('.zst', '')
-        if out_tar == archive_path:
-            out_tar += '.tar'
-
-        color_print(f"[INFO] Extracting {os.path.basename(archive_path)} via Pure Python ZSTD...", 'cyan')
-        zstd_lite.decompress_file(archive_path, out_tar)
-
-        safe_extract_archive(out_tar, extract_dir)
         try:
-            os.remove(out_tar)
-        except Exception:
-            pass
-        return True
-    except Exception as e:
-        log_message(f"Pure Python zstd_lite failed: {e}", 'WARN')
+            from . import zstd_lite
+            color_print(f"[INFO] Extracting {base} via Pure Python ZSTD...", 'cyan')
+            zstd_lite.decompress_file(archive_path, out_tar)
+            safe_extract_archive(out_tar, extract_dir)
+            return True
+        except Exception as e:
+            log_message(f"Pure Python zstd_lite failed: {e}", 'WARN')
 
-    if is_ios():
+        if is_ios():
+            try:
+                color_print(f"[INFO] Extracting {base} via system libarchive...", 'cyan')
+                _extract_with_libarchive(archive_path, extract_dir)
+                return True
+            except Exception:
+                pass
+
+        if not is_ios() and shutil.which('zstd'):
+            try:
+                result = subprocess.run(
+                    ['zstd', '-d', '-f', archive_path, '-o', out_tar],
+                    capture_output=True, timeout=600
+                )
+                if result.returncode == 0:
+                    safe_extract_archive(out_tar, extract_dir)
+                    return True
+            except Exception:
+                pass
+
         try:
-            color_print(f"[INFO] Extracting {os.path.basename(archive_path)} via system libarchive...", 'cyan')
             _extract_with_libarchive(archive_path, extract_dir)
             return True
         except Exception:
             pass
 
-    if not is_ios() and shutil.which('zstd'):
-        try:
-            out_path = archive_path.replace('.zst', '')
-            result = subprocess.run(
-                ['zstd', '-d', '-f', archive_path, '-o', out_path],
-                capture_output=True, timeout=600
-            )
-            if result.returncode == 0:
-                safe_extract_archive(out_path, extract_dir)
-                try:
-                    os.remove(out_path)
-                except Exception:
-                    pass
-                return True
-        except Exception:
-            pass
-
-    try:
-        _extract_with_libarchive(archive_path, extract_dir)
-        return True
-    except Exception:
-        pass
-
-    raise RuntimeError("Cannot extract .zst: zstd_lite failed and native methods are unavailable.")
+        raise RuntimeError("Cannot extract .zst: zstd_lite failed and native methods are unavailable.")
+    finally:
+        shutil.rmtree(tmp_zst_dir, ignore_errors=True)
 
 
 def safe_extract_archive(archive_path, extract_dir):
@@ -308,8 +308,10 @@ def safe_extract_archive(archive_path, extract_dir):
         raise FileNotFoundError(f"Archive not found: {archive_path}")
 
     os.makedirs(extract_dir, exist_ok=True)
+    low_path = archive_path.lower()
 
-    if archive_path.endswith('.zip'):
+    if low_path.endswith('.zip'):
+        real_extract = os.path.realpath(extract_dir)
         with zipfile.ZipFile(archive_path, 'r') as zf:
             for info in zf.infolist():
                 if not _is_safe_member_path(info.filename, extract_dir):
@@ -320,11 +322,16 @@ def safe_extract_archive(archive_path, extract_dir):
 
                 if is_symlink:
                     link_target = zf.read(info).decode('utf-8', errors='ignore')
-                    if _is_safe_member_path(link_target, extract_dir):
-                        os.makedirs(os.path.dirname(target), exist_ok=True)
+                    target_dir = os.path.dirname(target)
+                    resolved_link = os.path.realpath(os.path.join(target_dir, link_target))
+                    if resolved_link == real_extract or resolved_link.startswith(real_extract + os.sep):
+                        os.makedirs(target_dir, exist_ok=True)
                         try:
                             if os.path.lexists(target):
-                                os.remove(target)
+                                if os.path.isdir(target) and not os.path.islink(target):
+                                    shutil.rmtree(target)
+                                else:
+                                    os.remove(target)
                             os.symlink(link_target, target)
                         except OSError:
                             with open(target, 'w', encoding='utf-8') as f:
@@ -333,10 +340,10 @@ def safe_extract_archive(archive_path, extract_dir):
                     zf.extract(info, extract_dir)
         return
 
-    if archive_path.endswith('.zst'):
+    if low_path.endswith('.zst'):
         return extract_zst(archive_path, extract_dir)
 
-    if archive_path.endswith(('.tar', '.tgz', '.gz', '.xz', '.lzma')):
+    if low_path.endswith(('.tar', '.tgz', '.gz', '.xz', '.lzma')):
         try:
             mode = 'r:*'
             with tarfile.open(archive_path, mode) as tf:
@@ -344,7 +351,7 @@ def safe_extract_archive(archive_path, extract_dir):
             return
         except Exception as e:
             err_msg = str(e).lower()
-            if 'lzma' in err_msg or is_ios() or archive_path.endswith(('.xz', '.lzma')):
+            if 'lzma' in err_msg or is_ios() or low_path.endswith(('.xz', '.lzma')):
                 try:
                     color_print(f"[INFO] Extracting {os.path.basename(archive_path)} via system libarchive...", 'cyan')
                     _extract_with_libarchive(archive_path, extract_dir)
@@ -353,7 +360,7 @@ def safe_extract_archive(archive_path, extract_dir):
                     log_message(f"libarchive failed: {lib_err}", 'ERROR')
             raise
 
-    if archive_path.endswith('.deb'):
+    if low_path.endswith('.deb'):
         tmp_ar = tempfile.mkdtemp(prefix="deb_ar_")
         try:
             extracted_ok = False
@@ -373,7 +380,7 @@ def safe_extract_archive(archive_path, extract_dir):
             if not extracted_ok:
                 _extract_ar(archive_path, tmp_ar)
 
-            data_files = [f for f in os.listdir(tmp_ar) if f.startswith('data.tar')]
+            data_files = [f for f in os.listdir(tmp_ar) if f.lower().startswith('data.tar')]
             if not data_files:
                 raise ValueError("No data.tar.* found in .deb")
 
@@ -612,7 +619,7 @@ def resolve_dependencies(deps, source_root, frameworks_dir, copied_dylibs, copie
                     if os.path.isdir(src):
                         dst = os.path.join(frameworks_dir, d)
                         if not os.path.exists(dst):
-                            shutil.copytree(src, dst)
+                            shutil.copytree(src, dst, symlinks=True, ignore_dangling_symlinks=True)
                             fw_bin = os.path.join(dst, d.replace('.framework', ''))
                             if os.path.isfile(fw_bin) and is_macho_binary(fw_bin):
                                 set_executable_permissions(fw_bin)
@@ -659,7 +666,7 @@ def copy_modern_tweak_files(source_root, frameworks_dir, config_type, copied_dyl
                     src = os.path.join(frameworks_src, item)
                     dst = os.path.join(frameworks_dir, item)
                     if not os.path.exists(dst):
-                        shutil.copytree(src, dst)
+                        shutil.copytree(src, dst, symlinks=True, ignore_dangling_symlinks=True)
                         fw_bin = os.path.join(dst, item.replace('.framework', ''))
                         if os.path.isfile(fw_bin) and is_macho_binary(fw_bin):
                             set_executable_permissions(fw_bin)
@@ -685,7 +692,7 @@ def copy_modern_tweak_files(source_root, frameworks_dir, config_type, copied_dyl
                 dst = os.path.join(frameworks_dir, item)
                 if not os.path.exists(dst):
                     try:
-                        shutil.copytree(src, dst)
+                        shutil.copytree(src, dst, symlinks=True, ignore_dangling_symlinks=True)
                         copied_count += 1
                         color_print(f"Copied .bundle: {item}", 'hotpink')
                     except Exception as e:
@@ -894,7 +901,7 @@ def inject_tweaks(
 
     for tweak_path in tweak_paths:
         color_print(f"\n[INFO] Processing tweak package: {os.path.basename(tweak_path)}", 'cyan')
-        if tweak_path.endswith('.dylib'):
+        if tweak_path.lower().endswith('.dylib'):
             is_valid, msg = verify_dylib_headers(tweak_path)
             if not is_valid:
                 color_print(f"  [WARN] Skipping invalid dylib {os.path.basename(tweak_path)}: {msg}", 'yellow')
@@ -918,7 +925,7 @@ def inject_tweaks(
                 if len(items) == 1 and os.path.isdir(os.path.join(temp_dir, items[0])):
                     extracted_root = os.path.join(temp_dir, items[0])
 
-                if tweak_path.endswith('.deb'):
+                if tweak_path.lower().endswith('.deb'):
                     deps = parse_deb_control(tweak_path)
                     if deps:
                         color_print(f"[INFO] Found {len(deps)} dependencies in DEBIAN/control", 'cyan')
@@ -1057,7 +1064,7 @@ def inject_tweaks(
                         dst = os.path.join(appex_frameworks, name)
                         if not os.path.exists(dst):
                             try:
-                                shutil.copytree(path, dst)
+                                shutil.copytree(path, dst, symlinks=True, ignore_dangling_symlinks=True)
                             except Exception:
                                 pass
 
@@ -1119,7 +1126,7 @@ def count_modules_in_tweak(tweak_input):
         return sum(count_modules_in_tweak(p) for p in tweak_input)
 
     tweak_path = str(tweak_input)
-    if tweak_path.endswith('.dylib'):
+    if tweak_path.lower().endswith('.dylib'):
         return 1
     temp_dir = tempfile.mkdtemp(prefix="tweak_count_")
     try:
