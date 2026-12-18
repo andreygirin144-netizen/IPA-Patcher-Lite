@@ -598,21 +598,21 @@ class BinaryView:
                 if len(hdr) < 8:
                     break
                 cmd, cmdsize = struct.unpack(f'{endian}II', hdr)
-                if cmd == 0x19 and cmdsize >= 56:  # LC_SEGMENT_64
+                if cmd == 0x19 and cmdsize >= 56:
                     seg = f.read(48)
                     name = seg[:16].rstrip(b'\x00')
                     if name == b'__TEXT':
                         vmaddr, vmsize = struct.unpack_from(f'{endian}QQ', seg, 16)
                         self._text_vmaddr = vmaddr
                         self._text_end_va = vmaddr + vmsize
-                elif cmd == 0x01 and cmdsize >= 40:  # LC_SEGMENT
+                elif cmd == 0x01 and cmdsize >= 40:
                     seg = f.read(32)
                     name = seg[:16].rstrip(b'\x00')
                     if name == b'__TEXT':
                         vmaddr, vmsize = struct.unpack_from(f'{endian}II', seg, 16)
                         self._text_vmaddr = vmaddr
                         self._text_end_va = vmaddr + vmsize
-                elif cmd == 0x26 and cmdsize >= 16:  # LC_FUNCTION_STARTS
+                elif cmd == 0x26 and cmdsize >= 16:
                     fs_off, fs_size = struct.unpack(f'{endian}II', f.read(8))
                 cmd_pos += cmdsize
 
@@ -950,7 +950,6 @@ class BinaryView:
             if t_clean.lower().startswith("0x"):
                 return int(t_clean, 16)
 
-            # 1. Normalization of ObjC method fullnames: -[Class method] / +[Class method]
             norm_candidates = {t_clean, t_clean.replace(" ", "")}
             if (t_clean.startswith("-[") or t_clean.startswith("+[")) and t_clean.endswith("]"):
                 no_brackets = t_clean[0] + t_clean[2:-1]
@@ -967,7 +966,6 @@ class BinaryView:
                     if m.get("va"):
                         return m["va"]
 
-            # 2. Exact symbol matches (prefer non-GOT)
             syms = self.symbols(t_clean)
             exact_names = (t_clean, "_" + t_clean)
             for prefer_non_got in (True, False):
@@ -976,25 +974,21 @@ class BinaryView:
                         if not prefer_non_got or s.get("kind") != "GOT":
                             return s["va"]
 
-            # 3. Exact ObjC method selector name match (e.g. 'performAction')
             meth_matches = self.methods(t_clean)
             for m in meth_matches:
                 if m.get("name") == t_clean and m.get("va"):
                     return m["va"]
 
-            # 4. Fallback symbol substring match
             for prefer_non_got in (True, False):
                 for s in syms:
                     if s.get("va"):
                         if not prefer_non_got or s.get("kind") != "GOT":
                             return s["va"]
 
-            # 5. Fallback method substring match
             for m in meth_matches:
                 if m.get("va"):
                     return m["va"]
 
-            # 6. Fallback string match
             for s in self.strings(t_clean):
                 if s.get("name") == t_clean and s.get("va"):
                     return s["va"]
