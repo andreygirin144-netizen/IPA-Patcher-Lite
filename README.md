@@ -230,7 +230,7 @@ ipa_patcher/
 │
 ├── core/                   # ЯДРО — вся логика модификации IPA/TIPA
 │   ├── __init__.py
-│   ├── constants.py        # Константы Mach-O (MH_PIE, DYLIB_CMD_TYPES, LC_*, FAT64), лимиты, VERSION (1.2.1)
+│   ├── constants.py        # Константы Mach-O (MH_PIE, DYLIB_CMD_TYPES, LC_*, FAT64), лимиты, VERSION (1.2.2)
 │   ├── macho.py            # Парсер Mach-O/FAT64, LOAD/WEAK/REEXPORT/UPWARD, RPATH, ASLR (32-bit guard), Strip,
 │   │                       # patch_min_os_version (LC_BUILD_VERSION), Ad-Hoc подпись (XML + ASN.1 DER)
 │   ├── substrate.py        # Перелинковка зависимостей Substrate/ElleKit на sb.dylib, проверка опасных вызовов
