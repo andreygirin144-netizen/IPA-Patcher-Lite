@@ -86,7 +86,6 @@ class Arm64Disassembler:
         adrp_pages: Optional[Dict[int, int]] = None,
         va_annotations: Optional[Dict[int, str]] = None,
     ) -> Tuple[str, str, str]:
-        """Return (mnemonic, operands, comment)."""
         ann = va_annotations or {}
         pages = adrp_pages if adrp_pages is not None else {}
 
@@ -419,6 +418,26 @@ class Arm64Disassembler:
                 pages.pop(rd, None)
                 return "FMOV", f"{_reg(rd, sf)}, {_vreg(rn, v_sz)}", ""
 
+        if (insn & 0xFF3FFC00) == 0x1E204000:
+            ftype = (insn >> 22) & 0x3
+            rn = (insn >> 5) & 0x1F
+            rd = insn & 0x1F
+            if ftype in (0, 1, 3):
+                v_sz = {0: 2, 1: 3, 3: 1}[ftype]
+                return "FMOV", f"{_vreg(rd, v_sz)}, {_vreg(rn, v_sz)}", ""
+
+        if (insn & 0xFF201FE0) == 0x1E201000:
+            ftype = (insn >> 22) & 0x3
+            imm8 = (insn >> 13) & 0xFF
+            rd = insn & 0x1F
+            if ftype in (0, 1, 3):
+                v_sz = {0: 2, 1: 3, 3: 1}[ftype]
+                sign = -1.0 if (imm8 >> 7) & 1 else 1.0
+                b = (imm8 >> 6) & 1
+                exp = (4 if b == 0 else 0) + ((imm8 >> 4) & 0x3) - 3
+                val = sign * (1.0 + (imm8 & 0xF) / 16.0) * (2.0 ** exp)
+                return "FMOV", f"{_vreg(rd, v_sz)}, #{val:g}", ""
+
         if (insn & 0xFF20FC07) == 0x1E202000:
             ftype = (insn >> 22) & 0x3
             rm = (insn >> 16) & 0x1F
@@ -484,9 +503,12 @@ class Arm64Disassembler:
                 mnem, is_64 = table[(size, opc)]
                 cmt = ""
                 if opc != 0:
-                    if rn in pages and size == 3:
+                    if rn in pages:
                         resolved = pages[rn] + imm12
-                        cmt = ann.get(resolved, f"@0x{resolved:X}")
+                        if size == 3 or (size == 2 and opc == 2):
+                            cmt = ann.get(resolved, f"@0x{resolved:X}")
+                        elif resolved in ann:
+                            cmt = ann[resolved]
                     pages.pop(rt, None)
                 base = _reg(rn, True, zr=False)
                 mem = f"[{base}]" if imm12 == 0 else f"[{base}, #0x{imm12:X}]"
