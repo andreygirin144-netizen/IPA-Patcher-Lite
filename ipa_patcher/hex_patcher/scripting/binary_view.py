@@ -3,8 +3,10 @@ import os
 import re
 import sys
 import code
+import json
 import mmap
 import struct
+import sqlite3
 import plistlib
 import traceback
 from array import array
@@ -20,6 +22,7 @@ from utils import color_print, ask_input, WORKSPACE_DIR, PYTHONISTA
 
 
 SCRIPTS_DIR = os.path.join(WORKSPACE_DIR, "Scripts")
+BNDB_DIR = os.path.join(WORKSPACE_DIR, "BNDB_Cache")
 
 _COND_MAP = {
     "EQ": 0, "NE": 1, "CS": 2, "HS": 2, "CC": 3, "LO": 3,
@@ -46,7 +49,6 @@ def _parse_reg(token: str) -> Tuple[int, bool]:
 
 
 def _parse_fp_reg(token: str) -> Tuple[int, int]:
-    """Return (reg_idx, ftype: 0=S/32-bit, 1=D/64-bit)."""
     t = token.strip().upper().rstrip(',')
     if t.startswith("S") and t[1:].isdigit():
         idx = int(t[1:])
@@ -127,43 +129,17 @@ def _encode_add_sub_imm(rd: int, rn: int, is_64: bool, is_sub: bool, is_s: bool,
     )
 
 
-def _try_inline_ascii(val: int) -> Optional[str]:
-    if val <= 0xFFFF:
-        return None
-    try:
-        raw = (val & 0xFFFFFFFFFFFFFFFF).to_bytes(8, 'little').rstrip(b'\x00')
-        if len(raw) >= 3 and all(32 <= b <= 126 for b in raw):
-            return raw.decode('ascii')
-    except Exception:
-        pass
-    return None
+class _SafeConsole(code.InteractiveConsole):
+    def showtraceback(self):
+        ei = sys.exc_info()
+        tb = ei[2].tb_next if (ei[2] and ei[2].tb_next) else ei[2]
+        msg = "".join(traceback.format_exception(ei[0], ei[1], tb))
+        color_print(msg.rstrip(), 'red')
 
-
-def _fmt_mem_expr(mem_ops: str, rval_fn) -> str:
-    s = mem_str = mem_ops.strip()
-    if s.startswith("[") and "]" in s:
-        inner = s[1:s.index("]")]
-        post = s[s.index("]") + 1:].strip()
-        parts = [p.strip() for p in inner.split(",")]
-        base = rval_fn(parts[0])
-        if len(parts) == 1:
-            expr = base
-        elif len(parts) == 2:
-            off = parts[1].lstrip("#") if parts[1].startswith("#") else rval_fn(parts[1])
-            expr = f"{base} + {off}"
-        else:
-            idx = parts[1].lstrip("#") if parts[1].startswith("#") else rval_fn(parts[1])
-            expr = f"{base} + ({idx} {parts[2]})"
-        if post and post.startswith(","):
-            return f"*({expr}) /* post {post[1:].strip()} */"
-        return f"*({expr})"
-    return f"*({mem_str})"
-
-
-def _clean_selector_expr(sel: str) -> str:
-    if sel.startswith('@selector("') and sel.endswith('")'):
-        return sel[11:-2]
-    return sel
+    def showsyntaxerror(self, filename=None):
+        ei = sys.exc_info()
+        msg = "".join(traceback.format_exception_only(ei[0], ei[1]))
+        color_print(msg.rstrip(), 'red')
 
 
 class BasicBlock:
@@ -181,7 +157,7 @@ class BasicBlock:
 
 
 class Function:
-    __slots__ = ('bv', 'start', 'name', 'blocks', '_block_map')
+    __slots__ = ('bv', 'start', 'name', 'blocks', '_block_map', '_jump_tables')
 
     def __init__(self, bv: 'BinaryView', start: int, name: str):
         self.bv = bv
@@ -189,6 +165,129 @@ class Function:
         self.name = name
         self.blocks: List[BasicBlock] = []
         self._block_map: Dict[int, BasicBlock] = {}
+        self._jump_tables: Dict[int, Tuple[str, Dict[int, List[int]], Optional[int]]] = {}
+
+    def _detect_jump_table(
+        self,
+        mm: mmap.mmap,
+        history: List[Tuple[int, str, str]],
+        end_va: int,
+    ) -> Optional[Tuple[str, Dict[int, List[int]], Optional[int]]]:
+        if len(history) < 3:
+            return None
+        br_va, br_m, br_ops = history[-1]
+        if br_m != "BR":
+            return None
+        br_reg = br_ops.strip().upper()
+        tail = history[:-1][-14:]
+
+        num_cases = None
+        default_va = None
+        idx_reg = None
+        tbl_reg = None
+        base_reg = None
+        off_reg = None
+        entry_sz = 0
+        signed_ent = False
+        scale = 1
+        pages: Dict[str, int] = {}
+        reg_vas: Dict[str, int] = {}
+
+        for _, m, ops in reversed(tail):
+            ps = [p.strip() for p in ops.split(",")] if ops else []
+            if m == "ADD" and len(ps) >= 3 and ps[0].upper() == br_reg:
+                base_reg = ps[1].upper()
+                off_reg = ps[2].upper()
+                if len(ps) >= 4 and ("#2" in ps[3] or "#0x2" in ps[3].lower()):
+                    scale = 4
+                break
+
+        if not off_reg or not base_reg:
+            return None
+
+        off_norm = off_reg.lstrip("W").lstrip("X")
+
+        for _, m, ops in tail:
+            ps = [p.strip() for p in ops.split(",")] if ops else []
+            if m == "ADRP" and len(ps) >= 2:
+                try:
+                    pages[ps[0].upper()] = int(ps[1], 16)
+                except ValueError:
+                    pass
+            elif m == "ADR" and len(ps) >= 2:
+                try:
+                    reg_vas[ps[0].upper()] = int(ps[1], 16)
+                except ValueError:
+                    pass
+            elif m == "ADD" and len(ps) >= 3 and ps[2].startswith("#") and ps[1].upper() in pages:
+                try:
+                    reg_vas[ps[0].upper()] = pages[ps[1].upper()] + int(ps[2].lstrip("#"), 0)
+                except ValueError:
+                    pass
+            elif m == "CMP" and len(ps) >= 2 and ps[1].startswith("#"):
+                try:
+                    num_cases = int(ps[1].lstrip("#"), 0) + 1
+                    idx_reg = ps[0].upper()
+                except ValueError:
+                    pass
+            elif m in ("B.HI", "B.CS", "B.HS") and ps:
+                try:
+                    default_va = int(ps[0], 16)
+                    if m in ("B.CS", "B.HS") and num_cases is not None:
+                        num_cases -= 1
+                except ValueError:
+                    pass
+            elif m in ("LDRB", "LDRH", "LDRSW", "LDR") and len(ps) >= 2 and ps[0].upper().lstrip("W").lstrip("X") == off_norm:
+                mem = ",".join(ps[1:])
+                if mem.startswith("[") and "]" in mem:
+                    inner = [x.strip() for x in mem[1:mem.index("]")].split(",")]
+                    tbl_reg = inner[0].upper()
+                    if len(inner) >= 2 and not idx_reg:
+                        idx_reg = inner[1].upper()
+                    if m == "LDRB":
+                        entry_sz, signed_ent = 1, False
+                    elif m == "LDRH":
+                        entry_sz, signed_ent = 2, False
+                    elif m == "LDRSW":
+                        entry_sz, signed_ent = 4, True
+                    elif m == "LDR":
+                        entry_sz = 8 if ps[0].upper().startswith("X") else 4
+                        signed_ent = False
+
+        if not num_cases or num_cases < 2 or num_cases > 256:
+            return None
+
+        tbl_va = reg_vas.get(tbl_reg) if tbl_reg else None
+        if tbl_va is None and tbl_reg in pages:
+            tbl_va = pages[tbl_reg]
+        base_va = reg_vas.get(base_reg)
+        if base_va is None and base_reg == tbl_reg:
+            base_va = tbl_va
+        if tbl_va is None or (base_va is None and entry_sz != 8) or entry_sz == 0:
+            return None
+
+        tbl_off = self.bv.va_to_offset(tbl_va)
+        if tbl_off is None or tbl_off + num_cases * entry_sz > len(mm):
+            return None
+
+        fmt = {
+            (1, False): "<B", (2, False): "<H",
+            (4, False): "<I", (4, True): "<i", (8, False): "<Q",
+        }.get((entry_sz, signed_ent))
+        if not fmt:
+            return None
+
+        case_map: Dict[int, List[int]] = {}
+        for c_idx in range(num_cases):
+            val = struct.unpack_from(fmt, mm, tbl_off + c_idx * entry_sz)[0]
+            target_va = val if entry_sz == 8 else (base_va + val * scale)
+            if not (self.start <= target_va < end_va) or (target_va % 4) != 0:
+                return None
+            case_map.setdefault(target_va, []).append(c_idx)
+
+        if len(case_map) < 2:
+            return None
+        return (idx_reg or "X0"), case_map, default_va
 
     def _build_cfg(self, max_insns: int = 2000) -> None:
         if self.blocks:
@@ -206,8 +305,9 @@ class Function:
         leaders = {self.start}
         visited = set()
         queue = [self.start]
+        linear_hist: Dict[int, List[Tuple[int, str, str]]] = {}
 
-        uncond_terms = ("RET", "RETAB", "RETAA", "BR", "BRK")
+        uncond_terms = ("RET", "RETAB", "RETAA", "BRK")
         cond_branches = ("CBZ", "CBNZ", "TBZ", "TBNZ")
 
         with open(self.bv.path, 'rb') as f:
@@ -215,6 +315,7 @@ class Function:
                 while queue and len(visited) < max_insns:
                     cur = queue.pop(0)
                     adrp_pages: Dict[int, int] = {}
+                    hist: List[Tuple[int, str, str]] = list(linear_hist.get(cur, ()))
 
                     while self.start <= cur < end_va and cur not in visited and len(visited) < max_insns:
                         off = self.bv.va_to_offset(cur)
@@ -225,8 +326,20 @@ class Function:
                         mnem, ops, _ = Arm64Disassembler.disassemble_one(
                             insn, cur, adrp_pages=adrp_pages, va_annotations=ann
                         )
+                        hist.append((cur, mnem, ops))
+                        if len(hist) > 20:
+                            hist = hist[-20:]
 
                         if mnem in uncond_terms:
+                            break
+                        elif mnem == "BR":
+                            jt = self._detect_jump_table(mm, hist, end_va)
+                            if jt:
+                                _, case_map, _ = jt
+                                for t_va in case_map:
+                                    leaders.add(t_va)
+                                    if t_va not in visited:
+                                        queue.append(t_va)
                             break
                         elif mnem == "B":
                             try:
@@ -249,6 +362,7 @@ class Function:
                                         queue.append(target)
                                 if self.start <= fallthrough < end_va:
                                     leaders.add(fallthrough)
+                                    linear_hist[fallthrough] = list(hist)
                                     if fallthrough not in visited:
                                         queue.append(fallthrough)
                             except ValueError:
@@ -257,11 +371,13 @@ class Function:
                         cur += 4
 
                 sorted_leaders = sorted(leaders)
+                prev_insns: List[Tuple[int, str, str]] = []
                 for idx, b_start in enumerate(sorted_leaders):
                     b_limit = sorted_leaders[idx + 1] if idx + 1 < len(sorted_leaders) else end_va
                     bb = BasicBlock(b_start)
                     adrp_pages = {}
                     cur = b_start
+                    block_hist = list(prev_insns[-12:])
 
                     while cur < b_limit:
                         off = self.bv.va_to_offset(cur)
@@ -276,9 +392,18 @@ class Function:
                             "va": cur, "offset": off, "bytes": raw,
                             "mnemonic": mnem, "operands": ops, "comment": cmt
                         })
+                        block_hist.append((cur, mnem, ops))
                         bb.end = cur + 4
 
                         if mnem in uncond_terms:
+                            break
+                        elif mnem == "BR":
+                            jt = self._detect_jump_table(mm, block_hist, end_va)
+                            if jt:
+                                self._jump_tables[bb.start] = jt
+                                for t_va in jt[1]:
+                                    if t_va in leaders and t_va not in bb.succs:
+                                        bb.succs.append(t_va)
                             break
                         elif mnem == "B":
                             try:
@@ -306,6 +431,7 @@ class Function:
                     if bb.insns:
                         self.blocks.append(bb)
                         self._block_map[bb.start] = bb
+                        prev_insns = [(r["va"], r["mnemonic"], r["operands"]) for r in bb.insns]
 
         for bb in self.blocks:
             for s in bb.succs:
@@ -324,215 +450,27 @@ class Function:
                 body = f"{r['mnemonic']:<7} {r['operands']}".rstrip()
                 print(f"  0x{r['va']:X} (0x{r['offset']:08X})  {body:<30}{cmt}")
 
-    def pseudo(self) -> None:
-        self._build_cfg()
-        color_print(f"\n// Pseudo-C: {self.name} @ 0x{self.start:X}", 'cyan')
-        print(f"uint64_t {self.name}(uint64_t x0, uint64_t x1, uint64_t x2, uint64_t x3) {{")
+    def il(self, hide_arc: bool = True) -> None:
+        from .decompiler import MicroDecompiler
+        MicroDecompiler(self, hide_arc=hide_arc).print_il()
 
-        for bb in self.blocks:
-            if bb.start != self.start:
-                color_print(f"\nloc_{bb.start:X}:", 'yellow')
+    def pseudo(self, structured: bool = True, hide_arc: bool = True) -> None:
+        from .decompiler import MicroDecompiler
+        MicroDecompiler(self, hide_arc=hide_arc).print_pseudo(structured=structured)
 
-            regs: Dict[str, str] = {"X0": "x0", "X1": "x1", "X2": "x2", "X3": "x3", "XZR": "0", "WZR": "0"}
-            const_regs: Dict[str, int] = {}
-            cmp_expr = "cond"
-
-            def _norm_x(reg_name: str) -> str:
-                rn = reg_name.strip().upper()
-                if rn.startswith("W") and rn[1:].isdigit():
-                    return "X" + rn[1:]
-                return rn
-
-            def _rval(reg_name: str) -> str:
-                rn = reg_name.strip().upper()
-                if rn in ("XZR", "WZR"):
-                    return "0"
-                if rn in ("SP", "WSP"):
-                    return "sp"
-                xr = _norm_x(rn)
-                return regs.get(rn, regs.get(xr, rn.lower()))
-
-            def _set_reg(reg_name: str, expr: str, const_val: Optional[int] = None) -> None:
-                rn = reg_name.strip().upper()
-                if rn in ("XZR", "WZR"):
-                    return
-                xr = _norm_x(rn)
-                if len(expr) > 72:
-                    expr = rn.lower()
-                regs[rn] = expr
-                regs[xr] = expr
-                if const_val is not None:
-                    const_regs[xr] = const_val
-                else:
-                    const_regs.pop(xr, None)
-
-            def _reset_caller_saved() -> None:
-                for i in range(19):
-                    regs.pop(f"X{i}", None)
-                    regs.pop(f"W{i}", None)
-                    const_regs.pop(f"X{i}", None)
-
-            for ins in bb.insns:
-                m, ops, cmt = ins["mnemonic"], ins["operands"], ins["comment"]
-                parts = [p.strip() for p in ops.split(",")] if ops else []
-
-                if m in ("NOP", "PACIBSP", "PACIASP", "AUTIBSP", "AUTIASP", "BTI"):
-                    continue
-                elif m == "ADRP" and len(parts) >= 2:
-                    _set_reg(parts[0], f"page({parts[1]})")
-                elif m == "ADR" and len(parts) >= 2:
-                    val = cmt if cmt else parts[1]
-                    _set_reg(parts[0], val)
-                    print(f"    {parts[0].lower()} = {val};")
-                elif m == "MOV" and len(parts) >= 2:
-                    if parts[1].startswith("#"):
-                        iv = int(parts[1].lstrip("#"), 0)
-                        val = cmt if cmt else parts[1].lstrip("#")
-                        _set_reg(parts[0], val, const_val=iv)
-                    else:
-                        val = _rval(parts[1])
-                        _set_reg(parts[0], val, const_val=const_regs.get(_norm_x(parts[1])))
-                    if parts[0].lower() != val:
-                        print(f"    {parts[0].lower()} = {val};")
-                elif m == "MOVZ" and len(parts) >= 2:
-                    imm_v = int(parts[1].lstrip("#"), 0)
-                    sh = int(parts[2].split("#")[1], 0) if (len(parts) >= 3 and "#" in parts[2]) else 0
-                    cv = imm_v << sh
-                    _set_reg(parts[0], f"0x{cv:X}", const_val=cv)
-                    print(f"    {parts[0].lower()} = 0x{cv:X};")
-                elif m == "MOVN" and len(parts) >= 2:
-                    cv = int(cmt, 0) if cmt else ~int(parts[1].lstrip("#"), 0)
-                    _set_reg(parts[0], str(cv), const_val=cv)
-                    print(f"    {parts[0].lower()} = {cv};")
-                elif m == "MOVK" and len(parts) >= 2:
-                    imm_v = int(parts[1].lstrip("#"), 0)
-                    sh = int(parts[2].split("#")[1], 0) if (len(parts) >= 3 and "#" in parts[2]) else 0
-                    xr = _norm_x(parts[0])
-                    if xr in const_regs:
-                        cv = (const_regs[xr] & ~(0xFFFF << sh)) | ((imm_v & 0xFFFF) << sh)
-                        _set_reg(parts[0], f"0x{cv:X}", const_val=cv)
-                        ascii_s = _try_inline_ascii(cv)
-                        note = f'  // "{ascii_s}"' if ascii_s else ""
-                        print(f"    {parts[0].lower()} = 0x{cv:X};{note}")
-                    else:
-                        _set_reg(parts[0], parts[0].lower())
-                        print(f"    {parts[0].lower()} = ({parts[0].lower()} & ~0x{0xFFFF << sh:X}) | 0x{imm_v << sh:X};")
-                elif m in ("ADD", "ADDS", "SUB", "SUBS") and len(parts) >= 3:
-                    if m == "ADD" and cmt and parts[2].startswith("#") and len(parts) == 3:
-                        _set_reg(parts[0], cmt)
-                        print(f"    {parts[0].lower()} = {cmt};")
-                    else:
-                        sym = "+" if m.startswith("ADD") else "-"
-                        rhs = parts[2].lstrip("#") if parts[2].startswith("#") else _rval(parts[2])
-                        ext = f" {parts[3]}" if len(parts) > 3 else ""
-                        expr = f"{_rval(parts[1])} {sym} {rhs}{ext}"
-                        _set_reg(parts[0], expr)
-                        print(f"    {parts[0].lower()} = {expr};")
-                elif m in ("AND", "ANDS", "ORR", "EOR") and len(parts) >= 3:
-                    op_c = {"AND": "&", "ANDS": "&", "ORR": "|", "EOR": "^"}[m]
-                    rhs = parts[2].lstrip("#") if parts[2].startswith("#") else _rval(parts[2])
-                    expr = f"{_rval(parts[1])} {op_c} {rhs}"
-                    _set_reg(parts[0], expr)
-                    print(f"    {parts[0].lower()} = {expr};")
-                elif m in ("LSL", "LSR", "ASR") and len(parts) >= 3:
-                    op_c = {"LSL": "<<", "LSR": ">>", "ASR": ">>"}[m]
-                    rhs = parts[2].lstrip("#") if parts[2].startswith("#") else _rval(parts[2])
-                    expr = f"{_rval(parts[1])} {op_c} {rhs}"
-                    _set_reg(parts[0], expr)
-                    print(f"    {parts[0].lower()} = {expr};")
-                elif m in ("MUL", "MNEG", "UDIV", "SDIV") and len(parts) >= 3:
-                    op_c = "/" if "DIV" in m else "*"
-                    expr = f"{_rval(parts[1])} {op_c} {_rval(parts[2])}"
-                    if m == "MNEG":
-                        expr = f"-({expr})"
-                    _set_reg(parts[0], expr)
-                    print(f"    {parts[0].lower()} = {expr};")
-                elif m in ("UXTB", "UXTH", "SXTB", "SXTH", "SXTW") and len(parts) >= 2:
-                    expr = f"({m.lower()}){_rval(parts[1])}"
-                    _set_reg(parts[0], expr)
-                    print(f"    {parts[0].lower()} = {expr};")
-                elif m in ("CMP", "CMN", "FCMP") and len(parts) >= 2:
-                    rhs = parts[1].lstrip("#") if parts[1].startswith("#") else _rval(parts[1])
-                    cmp_expr = f"{_rval(parts[0])} + {rhs}" if m == "CMN" else f"{_rval(parts[0])} vs {rhs}"
-                elif m == "TST" and len(parts) >= 2:
-                    rhs = parts[1].lstrip("#") if parts[1].startswith("#") else _rval(parts[1])
-                    cmp_expr = f"({_rval(parts[0])} & {rhs}) vs 0"
-                elif m == "CSET" and len(parts) >= 2:
-                    expr = f"({cmp_expr} [{parts[1]}])"
-                    _set_reg(parts[0], expr)
-                    print(f"    {parts[0].lower()} = {expr};")
-                elif m == "CSEL" and len(parts) >= 4:
-                    expr = f"({parts[3]} ? {_rval(parts[1])} : {_rval(parts[2])})"
-                    _set_reg(parts[0], expr)
-                    print(f"    {parts[0].lower()} = {expr};")
-                elif m == "FMOV" and len(parts) >= 2:
-                    val = _rval(parts[1])
-                    _set_reg(parts[0], val, const_val=const_regs.get(_norm_x(parts[1])))
-                    print(f"    {parts[0].lower()} = {val};")
-                elif m in ("LDR", "LDRB", "LDRH", "LDRSW", "LDRSB", "LDRSH", "LDUR") and len(parts) >= 2:
-                    if cmt:
-                        _set_reg(parts[0], cmt)
-                        print(f"    {parts[0].lower()} = {cmt};")
-                    else:
-                        mem = _fmt_mem_expr(", ".join(parts[1:]), _rval)
-                        _set_reg(parts[0], mem)
-                        print(f"    {parts[0].lower()} = {mem};")
-                elif m in ("STR", "STRB", "STRH", "STUR", "STURB", "STURH") and len(parts) >= 2:
-                    mem = _fmt_mem_expr(", ".join(parts[1:]), _rval)
-                    print(f"    {mem} = {_rval(parts[0])};")
-                elif m in ("LDP", "LDPSW") and len(parts) >= 3:
-                    mem = _fmt_mem_expr(", ".join(parts[2:]), _rval)
-                    _set_reg(parts[0], parts[0].lower())
-                    _set_reg(parts[1], parts[1].lower())
-                    print(f"    {parts[0].lower()}, {parts[1].lower()} = pair{mem[1:]};")
-                elif m == "STP" and len(parts) >= 3:
-                    if "SP" not in ", ".join(parts[2:]):
-                        mem = _fmt_mem_expr(", ".join(parts[2:]), _rval)
-                        print(f"    pair{mem[1:]} = ({_rval(parts[0])}, {_rval(parts[1])});")
-                elif m == "BL":
-                    target_name = cmt or parts[0]
-                    a0, a1 = _rval("X0"), _rval("X1")
-                    if "objc_msgSend$" in target_name:
-                        sel = target_name.split("$", 1)[1]
-                        call = f"[{a0} {sel}]"
-                    elif "objc_msgSend" in target_name:
-                        sel = _clean_selector_expr(regs.get("X1", "x1"))
-                        call = f"[{a0} {sel}]"
-                    else:
-                        call = f"{target_name}({a0}, {a1})"
-                    _reset_caller_saved()
-                    color_print(f"    x0 = {call};", 'green')
-                elif m == "BLR":
-                    a0, a1 = _rval("X0"), _rval("X1")
-                    fn_expr = _rval(parts[0])
-                    _reset_caller_saved()
-                    color_print(f"    x0 = (*{fn_expr})({a0}, {a1});", 'green')
-                elif m == "B":
-                    if cmt:
-                        if "objc_msgSend$" in cmt:
-                            sel = cmt.split("$", 1)[1]
-                            color_print(f"    return [{_rval('X0')} {sel}];", 'magenta')
-                        elif "objc_msgSend" in cmt:
-                            sel = _clean_selector_expr(regs.get("X1", "x1"))
-                            color_print(f"    return [{_rval('X0')} {sel}];", 'magenta')
-                        else:
-                            color_print(f"    return {cmt}({_rval('X0')}, {_rval('X1')});", 'magenta')
-                    else:
-                        print(f"    goto loc_{parts[0].replace('0x', '')};")
-                elif m.startswith("B."):
-                    cond = m[2:]
-                    print(f"    if ({cmp_expr} [{cond}]) goto loc_{parts[0].replace('0x', '')};")
-                elif m in ("CBZ", "CBNZ") and len(parts) >= 2:
-                    op_s = "==" if m == "CBZ" else "!="
-                    print(f"    if ({_rval(parts[0])} {op_s} 0) goto loc_{parts[1].replace('0x', '')};")
-                elif m in ("TBZ", "TBNZ") and len(parts) >= 3:
-                    op_s = "==" if m == "TBZ" else "!="
-                    print(f"    if (({_rval(parts[0])} >> {parts[1].lstrip('#')}) & 1 {op_s} 0) goto loc_{parts[2].replace('0x', '')};")
-                elif m in ("RET", "RETAB", "RETAA"):
-                    color_print(f"    return {_rval('X0')};", 'magenta')
-                else:
-                    print(f"    /* {m} {ops} */")
-        print("}")
+    def graph_html(self, out_path: Optional[str] = None) -> str:
+        from .decompiler import render_cfg_html
+        path = render_cfg_html(self, out_path=out_path)
+        color_print(f"[CFG] HTML graph saved: {path}", 'green')
+        if PYTHONISTA:
+            try:
+                import ui
+                wv = ui.WebView(name=f"CFG: {self.name}")
+                wv.load_url(f"file://{path}")
+                wv.present("fullscreen")
+            except Exception:
+                pass
+        return path
 
     def __repr__(self):
         return f"<Function {self.name} @ 0x{self.start:X}>"
@@ -542,8 +480,10 @@ class BinaryView:
     __slots__ = (
         'path', 'engine', 'arch_name', 'arch_offset',
         '_text_vmaddr', '_text_end_va', '_func_starts',
-        '_symbols_cache', '_strings_cache', '_classes_cache',
-        '_va_comments', '_va_labels', '_func_cache', '_dirty'
+        '_symbols_cache', '_strings_cache', '_classes_cache', '_swift_types_cache',
+        '_va_comments', '_va_labels', '_ivar_types', '_func_ret_types',
+        '_user_names', '_user_comments', '_bndb_path',
+        '_func_cache', '_dirty'
     )
 
     def __init__(self, path: str, engine: Optional[PatchEngine] = None, arch: str = "arm64"):
@@ -572,12 +512,22 @@ class BinaryView:
         self._symbols_cache: Optional[List[Dict[str, Any]]] = None
         self._strings_cache: Optional[List[Dict[str, Any]]] = None
         self._classes_cache: Optional[List[Dict[str, Any]]] = None
+        self._swift_types_cache: Optional[List[Dict[str, Any]]] = None
         self._va_comments: Dict[int, str] = {}
         self._va_labels: Dict[int, str] = {}
+        self._ivar_types: Dict[str, str] = {}
+        self._func_ret_types: Dict[int, str] = {}
+        self._user_names: Dict[int, str] = {}
+        self._user_comments: Dict[int, str] = {}
         self._func_cache: Dict[int, Function] = {}
         self._dirty: bool = False
 
+        os.makedirs(BNDB_DIR, exist_ok=True)
+        fsize = os.path.getsize(self.path)
+        self._bndb_path = os.path.join(BNDB_DIR, f"{os.path.basename(self.path)}_{fsize}_{self.arch_name}.bndb")
+
         self._parse_text_and_func_starts()
+        self._load_db()
 
     def _parse_text_and_func_starts(self) -> None:
         fs_off = fs_size = 0
@@ -637,9 +587,152 @@ class BinaryView:
                     cur += val
                     self._func_starts.append(self._text_vmaddr + cur)
 
+    def _ensure_db_schema(self, conn) -> None:
+        conn.execute("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)")
+        conn.execute("CREATE TABLE IF NOT EXISTS user_names (va INTEGER PRIMARY KEY, name TEXT)")
+        conn.execute("CREATE TABLE IF NOT EXISTS user_comments (va INTEGER PRIMARY KEY, text TEXT)")
+
+    def _load_db(self) -> None:
+        if not os.path.isfile(self._bndb_path):
+            color_print("[BNDB] Cache not found. Will create new on bv.save_db().", 'yellow')
+            return
+        try:
+            conn = sqlite3.connect(self._bndb_path)
+            self._ensure_db_schema(conn)
+            for va, name in conn.execute("SELECT va, name FROM user_names"):
+                self._user_names[int(va)] = name
+            for va, txt in conn.execute("SELECT va, text FROM user_comments"):
+                self._user_comments[int(va)] = txt
+            meta = dict(conn.execute("SELECT k, v FROM meta").fetchall())
+            conn.close()
+            if "symbols" in meta:
+                self._symbols_cache = json.loads(meta["symbols"])
+            if "strings" in meta:
+                self._strings_cache = json.loads(meta["strings"])
+            if "classes" in meta:
+                self._classes_cache = json.loads(meta["classes"])
+                self._rebuild_ivar_types()
+            if "swift_types" in meta:
+                self._swift_types_cache = json.loads(meta["swift_types"])
+            if "func_ret_types" in meta:
+                self._func_ret_types = {int(k): v for k, v in json.loads(meta["func_ret_types"]).items()}
+            if "va_comments" in meta and "va_labels" in meta:
+                self._va_comments = {int(k): v for k, v in json.loads(meta["va_comments"]).items()}
+                self._va_labels = {int(k): v for k, v in json.loads(meta["va_labels"]).items()}
+                self._apply_user_overrides()
+            has_meta = "classes" in meta or "symbols" in meta
+            tag = "full cache" if has_meta else "user data"
+            color_print(
+                f"[BNDB] Loaded ({tag}): {os.path.basename(self._bndb_path)} "
+                f"[names={len(self._user_names)}, comments={len(self._user_comments)}, ret_types={len(self._func_ret_types)}]",
+                'green'
+            )
+        except Exception as e:
+            color_print(f"[BNDB] Load error: {e}", 'red')
+
+    def save_db(self) -> str:
+        self.symbols()
+        self.strings()
+        self.classes()
+        self.swift_types()
+        self._ensure_annotations()
+        conn = sqlite3.connect(self._bndb_path)
+        self._ensure_db_schema(conn)
+        conn.execute("INSERT OR REPLACE INTO meta(k, v) VALUES (?, ?)", ("symbols", json.dumps(self._symbols_cache)))
+        conn.execute("INSERT OR REPLACE INTO meta(k, v) VALUES (?, ?)", ("strings", json.dumps(self._strings_cache)))
+        conn.execute("INSERT OR REPLACE INTO meta(k, v) VALUES (?, ?)", ("classes", json.dumps(self._classes_cache)))
+        conn.execute("INSERT OR REPLACE INTO meta(k, v) VALUES (?, ?)", ("swift_types", json.dumps(self._swift_types_cache)))
+        conn.execute("INSERT OR REPLACE INTO meta(k, v) VALUES (?, ?)", ("func_ret_types", json.dumps({str(k): v for k, v in self._func_ret_types.items()})))
+        conn.execute("INSERT OR REPLACE INTO meta(k, v) VALUES (?, ?)", ("va_comments", json.dumps({str(k): v for k, v in self._va_comments.items()})))
+        conn.execute("INSERT OR REPLACE INTO meta(k, v) VALUES (?, ?)", ("va_labels", json.dumps({str(k): v for k, v in self._va_labels.items()})))
+        for va, name in self._user_names.items():
+            conn.execute("INSERT OR REPLACE INTO user_names(va, name) VALUES (?, ?)", (va, name))
+        for va, txt in self._user_comments.items():
+            conn.execute("INSERT OR REPLACE INTO user_comments(va, text) VALUES (?, ?)", (va, txt))
+        conn.commit()
+        conn.close()
+        color_print(f"[BNDB] Saved: {os.path.basename(self._bndb_path)}", 'green')
+        return self._bndb_path
+
+    def clear_db(self) -> None:
+        self._user_names.clear()
+        self._user_comments.clear()
+        self._symbols_cache = None
+        self._strings_cache = None
+        self._classes_cache = None
+        self._swift_types_cache = None
+        self._func_ret_types.clear()
+        self._va_comments.clear()
+        self._va_labels.clear()
+        self._func_cache.clear()
+        if os.path.isfile(self._bndb_path):
+            os.remove(self._bndb_path)
+        color_print("[BNDB] Cache cleared.", 'yellow')
+
+    def _rebuild_ivar_types(self) -> None:
+        self._ivar_types.clear()
+        for c in (self._classes_cache or ()):
+            cname = c.get("name", "")
+            for iv in c.get("ivars", ()):
+                self._ivar_types[f"{cname}->{iv['name']}"] = iv.get("type", "")
+
+    def _apply_user_overrides(self) -> None:
+        for va, name in self._user_names.items():
+            self._va_labels[va] = name
+            self._va_comments[va] = name
+        for va, txt in self._user_comments.items():
+            self._va_comments[va] = txt
+
     def _ensure_annotations(self) -> None:
         if not self._va_comments and not self._va_labels:
             self._va_comments, self._va_labels = MachOAnalyzer.build_va_annotations(self.path, self.arch_offset)
+            self._apply_user_overrides()
+        if not self._ivar_types:
+            self.classes()
+
+    def analyze_types(self, limit: int = 300) -> int:
+        from .decompiler import MicroDecompiler
+        self._ensure_annotations()
+        count = 0
+        for va in self._func_starts[:limit]:
+            try:
+                fn = self.func_at(va)
+                md = MicroDecompiler(fn, hide_arc=True)
+                if md.inferred_ret_type:
+                    count += 1
+            except Exception:
+                continue
+        color_print(f"[TYPES] Propagated return types for {count} functions.", 'green')
+        return count
+
+    def rename(self, target: Any, new_name: str) -> int:
+        va = self._resolve_va(target)
+        self._ensure_annotations()
+        self._user_names[va] = new_name
+        self._va_labels[va] = new_name
+        self._va_comments[va] = new_name
+        self._func_cache.pop(va, None)
+        conn = sqlite3.connect(self._bndb_path)
+        self._ensure_db_schema(conn)
+        conn.execute("INSERT OR REPLACE INTO user_names(va, name) VALUES (?, ?)", (va, new_name))
+        conn.commit()
+        conn.close()
+        color_print(f"[BNDB] 0x{va:X} -> {new_name}", 'green')
+        return va
+
+    def comment(self, target: Any, text: str) -> int:
+        va = self._resolve_va(target)
+        self._ensure_annotations()
+        self._user_comments[va] = text
+        self._va_comments[va] = text
+        self._func_cache.clear()
+        conn = sqlite3.connect(self._bndb_path)
+        self._ensure_db_schema(conn)
+        conn.execute("INSERT OR REPLACE INTO user_comments(va, text) VALUES (?, ?)", (va, text))
+        conn.commit()
+        conn.close()
+        color_print(f"[BNDB] Comment @ 0x{va:X}: {text}", 'green')
+        return va
 
     def _next_function_start(self, va: int) -> Optional[int]:
         if not self._func_starts:
@@ -875,7 +968,10 @@ class BinaryView:
         if not filter_str:
             return self._symbols_cache
         fl = filter_str.lower()
-        return [s for s in self._symbols_cache if fl in s.get("name", "").lower()]
+        return [
+            s for s in self._symbols_cache
+            if fl in s.get("name", "").lower() or fl in s.get("demangled", "").lower()
+        ]
 
     def strings(self, filter_str: str = "") -> List[Dict[str, Any]]:
         if self._strings_cache is None:
@@ -888,10 +984,22 @@ class BinaryView:
     def classes(self, filter_str: str = "") -> List[Dict[str, Any]]:
         if self._classes_cache is None:
             self._classes_cache = MachOAnalyzer.extract_objc_classes(self.path, self.arch_offset)
+            self._rebuild_ivar_types()
         if not filter_str:
             return self._classes_cache
         fl = filter_str.lower()
         return [c for c in self._classes_cache if fl in c.get("name", "").lower() or fl in c.get("super", "").lower()]
+
+    def swift_types(self, filter_str: str = "") -> List[Dict[str, Any]]:
+        if self._swift_types_cache is None:
+            self._swift_types_cache = MachOAnalyzer.extract_swift_types(self.path, self.arch_offset)
+        if not filter_str:
+            return self._swift_types_cache
+        fl = filter_str.lower()
+        return [
+            st for st in self._swift_types_cache
+            if fl in st.get("name", "").lower() or any(fl in fld.lower() for fld in st.get("fields", ()))
+        ]
 
     def methods(self, filter_str: str = "") -> List[Dict[str, Any]]:
         all_methods: List[Dict[str, Any]] = []
@@ -939,7 +1047,7 @@ class BinaryView:
                     idx = bisect_right(self._func_starts, xr["va"]) - 1
                     if idx >= 0:
                         f_va = self._func_starts[idx]
-                        xr["func"] = self._va_labels.get(f_va, f"sub_{f_va:X}")
+                        xr["func"] = self._user_names.get(f_va) or self._va_labels.get(f_va, f"sub_{f_va:X}")
         return res
 
     def _resolve_va(self, target: Any) -> int:
@@ -949,6 +1057,10 @@ class BinaryView:
             t_clean = target.strip()
             if t_clean.lower().startswith("0x"):
                 return int(t_clean, 16)
+
+            for uva, uname in self._user_names.items():
+                if uname == t_clean:
+                    return uva
 
             norm_candidates = {t_clean, t_clean.replace(" ", "")}
             if (t_clean.startswith("-[") or t_clean.startswith("+[")) and t_clean.endswith("]"):
@@ -970,7 +1082,7 @@ class BinaryView:
             exact_names = (t_clean, "_" + t_clean)
             for prefer_non_got in (True, False):
                 for s in syms:
-                    if s.get("va") and s.get("name") in exact_names:
+                    if s.get("va") and (s.get("name") in exact_names or s.get("demangled") in exact_names):
                         if not prefer_non_got or s.get("kind") != "GOT":
                             return s["va"]
 
@@ -1010,7 +1122,7 @@ class BinaryView:
         if va in self._func_cache:
             return self._func_cache[va]
         self._ensure_annotations()
-        name = self._va_labels.get(va, f"sub_{va:X}")
+        name = self._user_names.get(va) or self._va_labels.get(va, f"sub_{va:X}")
         fn = Function(self, va, name)
         if len(self._func_cache) >= 32:
             self._func_cache.pop(next(iter(self._func_cache)))
@@ -1107,8 +1219,8 @@ def run_script_menu(binary_path: str, app_dir: Optional[str] = None, engine: Opt
         for i, sp in enumerate(found, 1):
             print(f"  {i}) {os.path.basename(sp)}")
     else:
-        color_print("  (пока пусто — кидай .py плагины в IPA_Workspace/Scripts)", 'yellow')
-    print("  p) Выбрать файл вручную / через Files")
+        color_print("  (пока пусто — кидай .py плагины в IPA_Workspace/Scripts)", 'yellow')
+    print("  p) Выбрать файл вручную / через Files")
     print("  0) Назад")
 
     ch = ask_input("Выбор", "1" if found else "p").strip()
@@ -1128,11 +1240,11 @@ def run_script_menu(binary_path: str, app_dir: Optional[str] = None, engine: Opt
     elif ch.isdigit() and 1 <= int(ch) <= len(found):
         target = found[int(ch) - 1]
     else:
-        color_print("Неверный выбор.", 'red')
+        color_print("Неверный выбор.", 'red')
         return False
 
     if not target or not os.path.isfile(target):
-        color_print("Скрипт не найден.", 'red')
+        color_print("Скрипт не найден.", 'red')
         return False
 
     color_print(f"\n[RUN] {os.path.basename(target)} -> {os.path.basename(binary_path)}", 'cyan')
@@ -1140,7 +1252,7 @@ def run_script_menu(binary_path: str, app_dir: Optional[str] = None, engine: Opt
         execute_plugin_script(target, bv, app)
         color_print("[DONE] Скрипт выполнен!", 'green')
     except Exception:
-        color_print("[ERROR] Скрипт упал с ошибкой:", 'red')
+        color_print("[ERROR] Скрипт упал с ошибкой:", 'red')
         traceback.print_exc()
 
     return bv._dirty
@@ -1155,19 +1267,19 @@ def start_python_console(binary_path: str, app_dir: Optional[str] = None, engine
     print("Objects: bv (BinaryView), app (AppBundle)")
     print("Helpers: scripts(), run_script('name.py'), reload()")
     print("Examples:")
-    print("  bv.classes('Element')")
-    print("  bv.methods('perform')")
-    print("  bv.func_at('-[QElement performAction]').pseudo()")
-    print("  bv.xrefs('objc_msgSend')[:5]")
+    print("  bv.classes('Element'); bv.swift_types()[:5]")
+    print("  bv.analyze_types(300); bv.save_db()")
+    print("  bv.func_at('-[MWPhotoBrowser viewDidLoad]').pseudo()")
+    print("  bv.func_at('-[MWPhotoBrowser viewDidLoad]').graph_html()")
+    print("  bv.rename(0x100004000, 'initGrid'); bv.comment(0x100004000, 'note')")
     print("  bv.patch_asm(0x100400000, 'MOV W0, #1; RET')")
-    print("  bv.undo()")
     print("Exit: q, 0, exit или [X]\n")
 
     def _force_reload():
         for m in list(sys.modules.keys()):
             if m.startswith(("hex_patcher.scripting", "hex_patcher.analyzers")):
                 del sys.modules[m]
-        color_print("[OK] Кэш сброшен! Выйди по 'q' и зайди в пункт 9 или 10 заново.", 'green')
+        color_print("[OK] Кэш сброшен! Выйди по 'q' и зайди в пункт 9 или 10 заново.", 'green')
 
     ns = {
         "bv": bv,
@@ -1179,7 +1291,7 @@ def start_python_console(binary_path: str, app_dir: Optional[str] = None, engine
         "exit_repl": lambda: (_ for _ in ()).throw(SystemExit),
     }
 
-    repl = code.InteractiveConsole(locals=ns)
+    repl = _SafeConsole(locals=ns)
     more = False
     while True:
         try:
