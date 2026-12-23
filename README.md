@@ -282,7 +282,7 @@ ipa_patcher/
 │   ├── scripting/          # Скриптинг, декомпилятор и движок анализа (Mini Binary Ninja)
 │   │   ├── __init__.py
 │   │   ├── binary_view.py  # BinaryView (.bndb кэш), Function, BasicBlock, AppBundle,
-│   │   │                   # ARM64-ассемблер (asm/patch_asm), Python-консоль и запуск .py-плагинов
+│   │   │                   ARM64-ассемблер (asm/patch_asm), Python-консоль и запуск .py-плагинов
 │   │   └── decompiler.py   # SSA MicroDecompiler (Micro-IL, доминаторы, циклы, jump-table, Pseudo-C, SVG/HTML CFG)
 │   │
 │   ├── managers/           # Менеджеры
