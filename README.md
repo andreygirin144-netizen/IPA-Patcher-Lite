@@ -234,7 +234,7 @@ ipa_patcher/
 │   ├── __init__.py
 │   ├── constants.py        # Константы Mach-O (MH_PIE, DYLIB_CMD_TYPES, LC_*, FAT64), лимиты, VERSION
 │   ├── macho.py            # Парсер Mach-O/FAT64, LOAD/WEAK/REEXPORT/UPWARD, RPATH, ASLR (32-bit guard), Strip,
-│   │                       # patch_min_os_version (LC_BUILD_VERSION), Ad-Hoc подпись (XML + ASN.1 DER)
+│   │                       patch_min_os_version (LC_BUILD_VERSION), Ad-Hoc подпись (XML + ASN.1 DER)
 │   ├── substrate.py        # Перелинковка зависимостей Substrate/ElleKit на sb.dylib, проверка опасных вызовов
 │   ├── tweak_injector.py   # Мульти-инжектор твиков, распаковщик deb/ar/tar, выбор .appex, резолвер зависимостей
 │   ├── tweak_remover.py    # Глубокий анализ и удаление внедрённых твиков
@@ -261,7 +261,7 @@ ipa_patcher/
 ├── hex_patcher/            # HEX-ПАТЧЕР, ARM64 РЕВЕРС-ИНЖИНИРИНГ И BINARYVIEW API
 │   ├── __init__.py
 │   ├── interactive.py      # Мобильный CLI: поиск, контекст, замена строк, VA калькулятор,
-│   │                       # ARM64-патчи, просмотр дизассемблера, Recon, XREFs, вызов REPL и плагинов
+│   │                       ARM64-патчи, просмотр дизассемблера, Recon, XREFs, вызов REPL и плагинов
 │   ├── json_patcher.py     # Экспорт и импорт патчей в JSON
 │   ├── JSON_Patches/       # Папка с сохранёнными JSON-патчами
 │   │
@@ -274,7 +274,7 @@ ipa_patcher/
 │   ├── analyzers/          # Анализаторы
 │   │   ├── __init__.py
 │   │   ├── macho.py        # Анализ Mach-O: VA ↔ Offset, LC_SYMTAB, __stubs/__got (Chained Fixups & dyld_info),
-│   │   │                   # __objc_classlist (классы/методы/ivars), __swift5_types, ObjC/CSTR строки, XREFs
+│   │   │                   __objc_classlist (классы/методы/ivars), __swift5_types, ObjC/CSTR строки, XREFs
 │   │   ├── arm64_disasm.py # Pure-Python ARM64 (AArch64) дизассемблер с аннотациями ADRP+ADD/LDR
 │   │   ├── demangler.py    # Pure-Python деманглер символов C++ (_Z / __Z) и Swift (_$s / $s)
 │   │   └── search.py       # Поиск с масками (MaskSearcher)
