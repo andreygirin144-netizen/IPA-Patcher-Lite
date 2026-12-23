@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 import struct
 
-VERSION = "1.2.2"
+VERSION = "1.2.3"
 
 MH_MAGIC_64 = 0xfeedfacf
 MH_CIGAM_64 = 0xcffaedfe
