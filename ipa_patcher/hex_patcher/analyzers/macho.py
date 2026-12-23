@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 import os
+import mmap
 import struct
 from bisect import bisect_right
 from typing import Optional, List, Dict, Any, Tuple
 from ..core.exceptions import MachOError
 from ..core.types import MachOInfo
+from .demangler import demangle
 
 
 def _sign_extend(val: int, bits: int) -> int:
@@ -272,6 +274,141 @@ class MachOAnalyzer:
         return chained_names, seg_ptr_fmt
 
     @staticmethod
+    def _read_dyld_info_binds(
+        f,
+        fsize: int,
+        arch_offset: int,
+        seg_vmaddrs: List[int],
+        bind_off: int,
+        bind_size: int,
+        lazy_off: int,
+        lazy_size: int,
+        ptr_sz: int = 8,
+    ) -> Dict[int, str]:
+        binds: Dict[int, str] = {}
+
+        def _read_uleb(buf: bytes, pos: int) -> Tuple[int, int]:
+            val = shift = 0
+            while pos < len(buf):
+                b = buf[pos]
+                pos += 1
+                val |= (b & 0x7F) << shift
+                if not (b & 0x80):
+                    break
+                shift += 7
+            return val, pos
+
+        def _read_sleb(buf: bytes, pos: int) -> Tuple[int, int]:
+            val = shift = 0
+            b = 0
+            while pos < len(buf):
+                b = buf[pos]
+                pos += 1
+                val |= (b & 0x7F) << shift
+                shift += 7
+                if not (b & 0x80):
+                    break
+            if (b & 0x40) and shift < 64:
+                val |= -(1 << shift)
+            return val, pos
+
+        for off, sz in ((bind_off, bind_size), (lazy_off, lazy_size)):
+            if not off or not sz or arch_offset + off + sz > fsize or sz > 16 * 1024 * 1024:
+                continue
+            f.seek(arch_offset + off)
+            buf = f.read(sz)
+            pos = 0
+            sym_name = ""
+            seg_idx = 0
+            seg_off = 0
+            while pos < len(buf):
+                op = buf[pos] & 0xF0
+                imm = buf[pos] & 0x0F
+                pos += 1
+                if op == 0x00:
+                    continue
+                elif op == 0x10 or op == 0x30 or op == 0x50:
+                    continue
+                elif op == 0x20:
+                    _, pos = _read_uleb(buf, pos)
+                elif op == 0x40:
+                    nul = buf.find(b'\x00', pos)
+                    if nul == -1:
+                        break
+                    sym_name = buf[pos:nul].decode('utf-8', errors='replace')
+                    pos = nul + 1
+                elif op == 0x60:
+                    _, pos = _read_sleb(buf, pos)
+                elif op == 0x70:
+                    seg_idx = imm
+                    seg_off, pos = _read_uleb(buf, pos)
+                elif op == 0x80:
+                    add, pos = _read_uleb(buf, pos)
+                    seg_off = (seg_off + add) & 0xFFFFFFFFFFFFFFFF
+                elif op == 0x90:
+                    if sym_name and 0 <= seg_idx < len(seg_vmaddrs):
+                        binds[seg_vmaddrs[seg_idx] + seg_off] = sym_name
+                    seg_off += ptr_sz
+                elif op == 0xA0:
+                    if sym_name and 0 <= seg_idx < len(seg_vmaddrs):
+                        binds[seg_vmaddrs[seg_idx] + seg_off] = sym_name
+                    add, pos = _read_uleb(buf, pos)
+                    seg_off = (seg_off + ptr_sz + add) & 0xFFFFFFFFFFFFFFFF
+                elif op == 0xB0:
+                    if sym_name and 0 <= seg_idx < len(seg_vmaddrs):
+                        binds[seg_vmaddrs[seg_idx] + seg_off] = sym_name
+                    seg_off += ptr_sz + imm * ptr_sz
+                elif op == 0xC0:
+                    cnt, pos = _read_uleb(buf, pos)
+                    skip, pos = _read_uleb(buf, pos)
+                    for _ in range(min(cnt, 100000)):
+                        if sym_name and 0 <= seg_idx < len(seg_vmaddrs):
+                            binds[seg_vmaddrs[seg_idx] + seg_off] = sym_name
+                        seg_off += ptr_sz + skip
+                else:
+                    break
+        return binds
+
+    @staticmethod
+    def _decode_chained_ptr(
+        ptr: int,
+        p_fmt: int,
+        text_vmaddr: int,
+        chained_names: List[str],
+    ) -> Tuple[Optional[int], Optional[str]]:
+        if not ptr:
+            return None, None
+        if chained_names or p_fmt:
+            if p_fmt in (1, 7, 9, 10, 12, 13):
+                auth = (ptr >> 63) & 1
+                bind = (ptr >> 62) & 1
+                if bind:
+                    ordinal = (ptr & 0xFFFFFF) if p_fmt == 12 else (ptr & 0xFFFF)
+                    if ordinal < len(chained_names):
+                        return None, chained_names[ordinal]
+                    return None, None
+                if auth:
+                    raw_off = ptr & 0xFFFFFFFF
+                    return (text_vmaddr + raw_off) if text_vmaddr else raw_off, None
+                target = ptr & 0x7FFFFFFFFFF
+                if p_fmt in (7, 9, 12, 13) or (text_vmaddr and target < text_vmaddr):
+                    return (text_vmaddr + target) if text_vmaddr else target, None
+                return target, None
+            else:
+                bind = (ptr >> 63) & 1
+                if bind:
+                    ordinal = ptr & 0xFFFFFF
+                    if ordinal < len(chained_names):
+                        return None, chained_names[ordinal]
+                    return None, None
+                cand = ptr & 0xFFFFFFFFF
+                if p_fmt == 6 or (text_vmaddr and cand < text_vmaddr):
+                    return (text_vmaddr + cand) if text_vmaddr else cand, None
+                return cand, None
+
+        return ptr & 0x7FFFFFFFFFFFFFFF, None
+
+    @staticmethod
     def extract_stub_symbols(file_path: str, arch_offset: int = 0) -> List[Dict[str, Any]]:
         results: List[Dict[str, Any]] = []
         try:
@@ -428,16 +565,9 @@ class MachOAnalyzer:
                                 va = sec_addr + k * 8
                                 if va in got_map:
                                     continue
-                                if p_fmt in (1, 5, 7):
-                                    is_bind = (ptr_val >> 62) & 1
-                                    ordinal = (ptr_val & 0xFFFF) if p_fmt in (1, 5) else (ptr_val & 0xFFFFFF)
-                                else:
-                                    is_bind = (ptr_val >> 63) & 1
-                                    ordinal = ptr_val & 0xFFFFFF
-                                if is_bind and ordinal < len(chained_names):
-                                    nm = chained_names[ordinal]
-                                    if nm:
-                                        got_map[va] = (nm, arch_offset + sec_off + k * 8)
+                                _, ext_nm = MachOAnalyzer._decode_chained_ptr(ptr_val, p_fmt, 0, chained_names)
+                                if ext_nm:
+                                    got_map[va] = (ext_nm, arch_offset + sec_off + k * 8)
 
                 if is_64 and got_map:
                     for sectname, sec_addr, sec_size, sec_off, _, res2, _ in stub_sections:
@@ -473,10 +603,10 @@ class MachOAnalyzer:
 
                 for va in sorted(stub_map):
                     nm, off = stub_map[va]
-                    results.append({"kind": "STUB", "name": nm, "va": va, "offset": off})
+                    results.append({"kind": "STUB", "name": nm, "demangled": demangle(nm), "va": va, "offset": off})
                 for va in sorted(got_map):
                     nm, off = got_map[va]
-                    results.append({"kind": "GOT", "name": nm, "va": va, "offset": off})
+                    results.append({"kind": "GOT", "name": nm, "demangled": demangle(nm), "va": va, "offset": off})
 
         except Exception:
             pass
@@ -484,7 +614,6 @@ class MachOAnalyzer:
 
     @staticmethod
     def extract_symbols(file_path: str, arch_offset: int = 0, include_stubs: bool = True) -> List[Dict[str, Any]]:
-        """Extract LC_SYMTAB symbols + optionally __stubs / __got imports."""
         results: List[Dict[str, Any]] = []
         try:
             fsize = os.path.getsize(file_path)
@@ -539,6 +668,7 @@ class MachOAnalyzer:
                             results.append({
                                 "kind": "SYM",
                                 "name": name,
+                                "demangled": demangle(name),
                                 "va": n_value,
                                 "offset": MachOAnalyzer.va_to_offset(file_path, n_value, arch_offset) if n_value else None,
                             })
@@ -550,8 +680,125 @@ class MachOAnalyzer:
         return results
 
     @staticmethod
+    def extract_swift_types(file_path: str, arch_offset: int = 0) -> List[Dict[str, Any]]:
+        results: List[Dict[str, Any]] = []
+        try:
+            fsize = os.path.getsize(file_path)
+            with open(file_path, 'rb') as f:
+                if arch_offset:
+                    f.seek(arch_offset)
+                magic = f.read(4)
+                if len(magic) < 4 or magic not in (b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf'):
+                    return results
+
+                endian = '<' if magic == b'\xcf\xfa\xed\xfe' else '>'
+                f.seek(arch_offset + 16)
+                ncmds = struct.unpack(f'{endian}I', f.read(4))[0]
+                cmd_start = arch_offset + 32
+
+                swift_sects = []
+                segments = []
+
+                for _ in range(min(ncmds, 1000)):
+                    f.seek(cmd_start)
+                    cmd_data = f.read(8)
+                    if len(cmd_data) < 8:
+                        break
+                    cmd, cmdsize = struct.unpack(f'{endian}II', cmd_data)
+                    if cmd == 0x19 and cmdsize >= 72:
+                        f.seek(cmd_start + 24)
+                        vmaddr, vmsize, fileoff, filesize = struct.unpack(f'{endian}QQQQ', f.read(32))
+                        span = filesize if filesize > 0 else vmsize
+                        if span > 0:
+                            segments.append((vmaddr, vmaddr + span, arch_offset + fileoff))
+                        f.seek(cmd_start + 64)
+                        nsects = struct.unpack(f'{endian}I', f.read(4))[0]
+                        f.seek(cmd_start + 72)
+                        for _ in range(min(nsects, 1000)):
+                            sec = f.read(80)
+                            if len(sec) < 80:
+                                break
+                            sectname = sec[:16].rstrip(b'\x00')
+                            if sectname == b'__swift5_types':
+                                sec_addr, sec_size, sec_off = struct.unpack_from(f'{endian}QQI', sec, 32)
+                                if sec_size > 0 and arch_offset + sec_off + sec_size <= fsize:
+                                    swift_sects.append((sec_addr, sec_size, arch_offset + sec_off))
+                    cmd_start += cmdsize
+
+                if not swift_sects:
+                    return results
+
+                def _va_off(v: int) -> Optional[int]:
+                    for vs, ve, fb in segments:
+                        if vs <= v < ve:
+                            r = fb + (v - vs)
+                            return r if r < fsize else None
+                    return None
+
+                def _read_cstr_va(v: int) -> str:
+                    off = _va_off(v)
+                    if off is None:
+                        return ""
+                    f.seek(off)
+                    buf = f.read(160).split(b'\x00', 1)[0]
+                    return buf.decode('utf-8', errors='replace')
+
+                kind_names = {16: "class", 17: "struct", 18: "enum"}
+
+                for sec_addr, sec_size, sec_off in swift_sects:
+                    f.seek(sec_off)
+                    raw = f.read(sec_size)
+                    count = len(raw) // 4
+                    for k in range(count):
+                        entry_va = sec_addr + k * 4
+                        rel = struct.unpack_from(f'{endian}i', raw, k * 4)[0]
+                        if rel == 0:
+                            continue
+                        desc_va = entry_va + rel
+                        desc_off = _va_off(desc_va)
+                        if desc_off is None or desc_off + 20 > fsize:
+                            continue
+                        f.seek(desc_off)
+                        flags, _, rel_name, _, rel_fields = struct.unpack(f'{endian}Iiiii', f.read(20))
+                        kind_id = flags & 0x1F
+                        if kind_id not in kind_names or rel_name == 0:
+                            continue
+                        t_name = _read_cstr_va(desc_va + 8 + rel_name)
+                        if not t_name or not all(32 <= ord(ch) <= 126 for ch in t_name):
+                            continue
+
+                        fields = []
+                        if rel_fields != 0:
+                            f_va = desc_va + 16 + rel_fields
+                            f_off = _va_off(f_va)
+                            if f_off is not None and f_off + 16 <= fsize:
+                                f.seek(f_off)
+                                _, _, _, rec_sz, num_fields = struct.unpack(f'{endian}iiHHI', f.read(16))
+                                if 12 <= rec_sz <= 64 and num_fields <= 500:
+                                    for fi in range(num_fields):
+                                        r_va = f_va + 16 + fi * rec_sz
+                                        r_off = _va_off(r_va)
+                                        if r_off is None or r_off + 12 > fsize:
+                                            break
+                                        f.seek(r_off)
+                                        _, _, rel_fn = struct.unpack(f'{endian}iii', f.read(12))
+                                        if rel_fn != 0:
+                                            fn = _read_cstr_va(r_va + 8 + rel_fn)
+                                            if fn:
+                                                fields.append(fn)
+
+                        results.append({
+                            "kind": kind_names[kind_id],
+                            "name": t_name,
+                            "va": desc_va,
+                            "fields": fields,
+                        })
+        except Exception:
+            pass
+        return results
+
+    @staticmethod
     def extract_objc_classes(file_path: str, arch_offset: int = 0) -> List[Dict[str, Any]]:
-        """Parse __objc_classlist and extract classes with instance/class methods & IMPs."""
         classes: List[Dict[str, Any]] = []
         try:
             fsize = os.path.getsize(file_path)
@@ -568,7 +815,13 @@ class MachOAnalyzer:
                 cmd_start = arch_offset + 32
 
                 classlist_sects = []
+                methname_ranges = []
                 segments = []
+                seg_vmaddrs = []
+                text_vmaddr = 0
+                fixups_off = fixups_size = 0
+                bind_off = bind_size = lazy_off = lazy_size = 0
+                seg_index = 0
 
                 for _ in range(min(ncmds, 1000)):
                     f.seek(cmd_start)
@@ -576,12 +829,21 @@ class MachOAnalyzer:
                     if len(cmd_data) < 8:
                         break
                     cmd, cmdsize = struct.unpack(f'{endian}II', cmd_data)
-                    if cmd == 0x19 and cmdsize >= 72:
-                        f.seek(cmd_start + 24)
+                    if cmd == 0x80000034 and cmdsize >= 16:
+                        fixups_off, fixups_size = struct.unpack(f'{endian}II', f.read(8))
+                    elif cmd in (0x22, 0x80000022) and cmdsize >= 40:
+                        f.seek(cmd_start + 16)
+                        bind_off, bind_size, _, _, lazy_off, lazy_size = struct.unpack(f'{endian}6I', f.read(24))
+                    elif cmd == 0x19 and cmdsize >= 72:
+                        f.seek(cmd_start + 8)
+                        segname = f.read(16).rstrip(b'\x00')
                         vmaddr, vmsize, fileoff, filesize = struct.unpack(f'{endian}QQQQ', f.read(32))
+                        seg_vmaddrs.append(vmaddr)
+                        if segname == b'__TEXT':
+                            text_vmaddr = vmaddr
                         span = filesize if filesize > 0 else vmsize
                         if span > 0:
-                            segments.append((vmaddr, vmaddr + span, arch_offset + fileoff, fsize))
+                            segments.append((seg_index, vmaddr, vmaddr + span, arch_offset + fileoff, fsize))
                         f.seek(cmd_start + 64)
                         nsects = struct.unpack(f'{endian}I', f.read(4))[0]
                         f.seek(cmd_start + 72)
@@ -590,51 +852,83 @@ class MachOAnalyzer:
                             if len(sec) < 80:
                                 break
                             sectname = sec[:16].rstrip(b'\x00')
+                            sec_addr, sec_size, sec_off = struct.unpack_from(f'{endian}QQI', sec, 32)
                             if sectname == b'__objc_classlist':
-                                sec_addr, sec_size, sec_off = struct.unpack_from(f'{endian}QQI', sec, 32)
                                 if sec_size > 0 and arch_offset + sec_off + sec_size <= fsize:
-                                    classlist_sects.append((sec_addr, sec_size, arch_offset + sec_off))
+                                    classlist_sects.append((seg_index, sec_addr, sec_size, arch_offset + sec_off))
+                            elif sectname == b'__objc_methnames' and sec_size > 0:
+                                methname_ranges.append((sec_addr, sec_addr + sec_size))
+                        seg_index += 1
                     cmd_start += cmdsize
 
                 if not classlist_sects:
                     return classes
 
-                def _va_to_off(v: int) -> Optional[int]:
-                    for v_start, v_end, f_base, fs in segments:
+                chained_names: List[str] = []
+                seg_ptr_fmt: Dict[int, int] = {}
+                if fixups_off:
+                    chained_names, seg_ptr_fmt = MachOAnalyzer._read_chained_fixups_meta(
+                        f, fsize, arch_offset, fixups_off, fixups_size
+                    )
+
+                dyld_binds: Dict[int, str] = {}
+                if bind_off or lazy_off:
+                    dyld_binds = MachOAnalyzer._read_dyld_info_binds(
+                        f, fsize, arch_offset, seg_vmaddrs, bind_off, bind_size, lazy_off, lazy_size, 8
+                    )
+
+                default_pfmt = next((pf for pf in seg_ptr_fmt.values() if pf), 0)
+
+                def _va_to_off_seg(v: int) -> Tuple[Optional[int], int]:
+                    for s_idx, v_start, v_end, f_base, fs in segments:
                         if v_start <= v < v_end:
                             res = f_base + (v - v_start)
-                            return res if res < fs else None
-                    return None
+                            return (res if res < fs else None), s_idx
+                    return None, -1
+
+                def _decode_raw_ptr(raw_p: int, src_seg: int) -> int:
+                    if not raw_p:
+                        return 0
+                    p_fmt = seg_ptr_fmt.get(src_seg, default_pfmt)
+                    va_res, _ = MachOAnalyzer._decode_chained_ptr(raw_p, p_fmt, text_vmaddr, chained_names)
+                    if va_res and _va_to_off_seg(va_res)[0] is not None:
+                        return va_res
+                    fallback = raw_p & 0x7FFFFFFFFFFFFFFF
+                    if _va_to_off_seg(fallback)[0] is not None:
+                        return fallback
+                    return va_res or 0
 
                 def _read_ptr(va: int) -> int:
-                    off = _va_to_off(va)
+                    off, s_idx = _va_to_off_seg(va)
                     if off is None or off + 8 > fsize:
                         return 0
                     f.seek(off)
-                    p = struct.unpack(f'{endian}Q', f.read(8))[0]
-                    return p & 0x7FFFFFFFFFFFFFFF
+                    raw_p = struct.unpack(f'{endian}Q', f.read(8))[0]
+                    return _decode_raw_ptr(raw_p, s_idx)
 
                 def _read_cstr(va: int) -> str:
-                    off = _va_to_off(va)
+                    off, _ = _va_to_off_seg(va)
                     if off is None or off >= fsize:
                         return ""
                     f.seek(off)
-                    buf = f.read(128)
+                    buf = f.read(160)
                     nul = buf.find(b'\x00')
                     if nul != -1:
                         buf = buf[:nul]
                     return buf.decode('utf-8', errors='replace')
 
+                def _in_methnames(va: int) -> bool:
+                    return any(a <= va < b for a, b in methname_ranges)
+
                 def _parse_method_list(m_list_va: int, is_class_meth: bool) -> List[Dict[str, Any]]:
                     methods = []
                     if not m_list_va:
                         return methods
-                    m_off = _va_to_off(m_list_va)
+                    m_off, m_seg = _va_to_off_seg(m_list_va)
                     if m_off is None or m_off + 8 > fsize:
                         return methods
                     f.seek(m_off)
-                    hdr = f.read(8)
-                    entsize_flags, count = struct.unpack(f'{endian}II', hdr)
+                    entsize_flags, count = struct.unpack(f'{endian}II', f.read(8))
                     is_relative = bool(entsize_flags & 0x80000000)
                     entsize = (entsize_flags & 0x7FFFFFFF) if is_relative else (entsize_flags & ~3)
                     if count > 5000 or entsize < 8:
@@ -642,7 +936,7 @@ class MachOAnalyzer:
 
                     for i in range(count):
                         entry_va = m_list_va + 8 + i * entsize
-                        entry_off = _va_to_off(entry_va)
+                        entry_off, _ = _va_to_off_seg(entry_va)
                         if entry_off is None or entry_off + entsize > fsize:
                             break
                         f.seek(entry_off)
@@ -650,21 +944,16 @@ class MachOAnalyzer:
                         if is_relative:
                             i_name, _, i_imp = struct.unpack(f'{endian}iii', f.read(12))
                             name_ptr_va = entry_va + i_name
-                            name_off = _va_to_off(name_ptr_va)
-                            m_name = ""
-                            if name_off is not None and name_off < fsize:
-                                f.seek(name_off)
-                                probe = f.read(4)
-                                if probe and all(32 <= b <= 126 for b in probe.rstrip(b'\x00')):
-                                    m_name = _read_cstr(name_ptr_va)
-                                else:
-                                    ptr_v = _read_ptr(name_ptr_va)
-                                    m_name = _read_cstr(ptr_v)
+                            if _in_methnames(name_ptr_va):
+                                m_name = _read_cstr(name_ptr_va)
+                            else:
+                                sel_va = _read_ptr(name_ptr_va)
+                                m_name = _read_cstr(sel_va) if sel_va else _read_cstr(name_ptr_va)
                             imp_va = (entry_va + 8) + i_imp
                         else:
                             p_name, _, p_imp = struct.unpack(f'{endian}QQQ', f.read(24))
-                            m_name = _read_cstr(p_name)
-                            imp_va = p_imp
+                            m_name = _read_cstr(_decode_raw_ptr(p_name, m_seg))
+                            imp_va = _decode_raw_ptr(p_imp, m_seg)
 
                         if m_name and imp_va:
                             methods.append({
@@ -674,61 +963,98 @@ class MachOAnalyzer:
                             })
                     return methods
 
-                for _, sec_size, sec_off in classlist_sects:
+                def _parse_ivar_list(i_list_va: int) -> List[Dict[str, Any]]:
+                    ivars = []
+                    if not i_list_va:
+                        return ivars
+                    iv_off, iv_seg = _va_to_off_seg(i_list_va)
+                    if iv_off is None or iv_off + 8 > fsize:
+                        return ivars
+                    f.seek(iv_off)
+                    entsize, count = struct.unpack(f'{endian}II', f.read(8))
+                    entsize = entsize & ~3
+                    if count > 5000 or entsize < 24:
+                        return ivars
+
+                    for i in range(count):
+                        entry_off = iv_off + 8 + i * entsize
+                        if entry_off + 24 > fsize:
+                            break
+                        f.seek(entry_off)
+                        off_raw, name_raw, type_raw = struct.unpack(f'{endian}QQQ', f.read(24))
+                        offset_va = _decode_raw_ptr(off_raw, iv_seg)
+                        iv_name = _read_cstr(_decode_raw_ptr(name_raw, iv_seg))
+                        iv_type = _read_cstr(_decode_raw_ptr(type_raw, iv_seg))
+                        if iv_name and offset_va:
+                            ivars.append({
+                                "name": iv_name,
+                                "type": iv_type,
+                                "offset_va": offset_va,
+                            })
+                    return ivars
+
+                for list_seg, _, sec_size, sec_off in classlist_sects:
                     count = sec_size // 8
                     f.seek(sec_off)
                     raw_cls_ptrs = f.read(sec_size)
                     for k in range(count):
-                        cls_ptr = struct.unpack_from(f'{endian}Q', raw_cls_ptrs, k * 8)[0]
-                        cls_va = cls_ptr & 0x7FFFFFFFFFFFFFFF
+                        raw_cls_ptr = struct.unpack_from(f'{endian}Q', raw_cls_ptrs, k * 8)[0]
+                        cls_va = _decode_raw_ptr(raw_cls_ptr, list_seg)
                         if not cls_va:
                             continue
 
-                        cls_off = _va_to_off(cls_va)
+                        cls_off, cls_seg = _va_to_off_seg(cls_va)
                         if cls_off is None or cls_off + 40 > fsize:
                             continue
                         f.seek(cls_off)
-                        raw_cls = f.read(40)
-                        isa_ptr, super_ptr, _, _, data_ptr = struct.unpack(f'{endian}QQQQQ', raw_cls)
-                        data_va = data_ptr & ~7
+                        isa_raw, super_raw, _, _, data_raw = struct.unpack(f'{endian}QQQQQ', f.read(40))
+                        data_va = _decode_raw_ptr(data_raw, cls_seg) & ~7
                         if not data_va:
                             continue
 
-                        ro_off = _va_to_off(data_va)
-                        if ro_off is None or ro_off + 40 > fsize:
+                        ro_off, ro_seg = _va_to_off_seg(data_va)
+                        if ro_off is None or ro_off + 56 > fsize:
                             continue
                         f.seek(ro_off + 24)
-                        name_ptr, m_list_ptr = struct.unpack(f'{endian}QQ', f.read(16))
-                        class_name = _read_cstr(name_ptr)
+                        name_raw, mlist_raw, _, ivars_raw = struct.unpack(f'{endian}QQQQ', f.read(32))
+                        class_name = _read_cstr(_decode_raw_ptr(name_raw, ro_seg))
                         if not class_name:
                             continue
 
                         super_name = ""
-                        super_va = super_ptr & 0x7FFFFFFFFFFFFFFF
+                        super_va = _decode_raw_ptr(super_raw, cls_seg)
                         if super_va:
-                            s_off = _va_to_off(super_va)
+                            s_off, s_seg = _va_to_off_seg(super_va)
                             if s_off and s_off + 40 <= fsize:
                                 f.seek(s_off + 32)
-                                s_data_ptr = struct.unpack(f'{endian}Q', f.read(8))[0] & ~7
-                                s_ro_off = _va_to_off(s_data_ptr)
+                                s_data_va = _decode_raw_ptr(struct.unpack(f'{endian}Q', f.read(8))[0], s_seg) & ~7
+                                s_ro_off, s_ro_seg = _va_to_off_seg(s_data_va)
                                 if s_ro_off and s_ro_off + 32 <= fsize:
                                     f.seek(s_ro_off + 24)
-                                    super_name = _read_cstr(struct.unpack(f'{endian}Q', f.read(8))[0])
+                                    super_name = _read_cstr(_decode_raw_ptr(struct.unpack(f'{endian}Q', f.read(8))[0], s_ro_seg))
+                        elif (cls_va + 8) in dyld_binds:
+                            raw_sup = dyld_binds[cls_va + 8]
+                            for pref in ("_OBJC_CLASS_$_", "OBJC_CLASS_$_"):
+                                if raw_sup.startswith(pref):
+                                    raw_sup = raw_sup[len(pref):]
+                                    break
+                            super_name = raw_sup
 
-                        inst_methods = _parse_method_list(m_list_ptr, False)
+                        inst_methods = _parse_method_list(_decode_raw_ptr(mlist_raw, ro_seg), False)
+                        ivars = _parse_ivar_list(_decode_raw_ptr(ivars_raw, ro_seg))
 
                         class_methods = []
-                        isa_va = isa_ptr & 0x7FFFFFFFFFFFFFFF
+                        isa_va = _decode_raw_ptr(isa_raw, cls_seg)
                         if isa_va and isa_va != cls_va:
-                            meta_off = _va_to_off(isa_va)
+                            meta_off, meta_seg = _va_to_off_seg(isa_va)
                             if meta_off and meta_off + 40 <= fsize:
                                 f.seek(meta_off + 32)
-                                meta_data_ptr = struct.unpack(f'{endian}Q', f.read(8))[0] & ~7
-                                meta_ro_off = _va_to_off(meta_data_ptr)
+                                meta_data_va = _decode_raw_ptr(struct.unpack(f'{endian}Q', f.read(8))[0], meta_seg) & ~7
+                                meta_ro_off, meta_ro_seg = _va_to_off_seg(meta_data_va)
                                 if meta_ro_off and meta_ro_off + 40 <= fsize:
                                     f.seek(meta_ro_off + 32)
-                                    meta_mlist_ptr = struct.unpack(f'{endian}Q', f.read(8))[0]
-                                    class_methods = _parse_method_list(meta_mlist_ptr, True)
+                                    meta_mlist_va = _decode_raw_ptr(struct.unpack(f'{endian}Q', f.read(8))[0], meta_ro_seg)
+                                    class_methods = _parse_method_list(meta_mlist_va, True)
 
                         classes.append({
                             "name": class_name,
@@ -736,6 +1062,7 @@ class MachOAnalyzer:
                             "super": super_name,
                             "instance_methods": inst_methods,
                             "class_methods": class_methods,
+                            "ivars": ivars,
                         })
 
         except Exception:
@@ -768,7 +1095,10 @@ class MachOAnalyzer:
 
                 text_vmaddr = 0
                 fixups_off = fixups_size = 0
+                bind_off = bind_size = lazy_off = lazy_size = 0
                 target_sects = []
+                seg_vmaddrs = []
+                seg_ranges = []
                 ref_names = {b'__objc_selrefs', b'__objc_classrefs', b'__objc_superrefs', b'__cfstring'}
                 seg_index = 0
 
@@ -781,10 +1111,17 @@ class MachOAnalyzer:
 
                     if cmd == 0x80000034 and cmdsize >= 16:
                         fixups_off, fixups_size = struct.unpack(f'{endian}II', f.read(8))
+                    elif cmd in (0x22, 0x80000022) and cmdsize >= 40:
+                        f.seek(cmd_start + 16)
+                        bind_off, bind_size, _, _, lazy_off, lazy_size = struct.unpack(f'{endian}6I', f.read(24))
                     elif is_64 and cmd == 0x19 and cmdsize >= 72:
                         f.seek(cmd_start + 8)
                         segname = f.read(16).rstrip(b'\x00')
-                        vmaddr = struct.unpack(f'{endian}Q', f.read(8))[0]
+                        vmaddr, vmsize, fileoff, filesize = struct.unpack(f'{endian}QQQQ', f.read(32))
+                        seg_vmaddrs.append(vmaddr)
+                        span = filesize if filesize > 0 else vmsize
+                        if span > 0:
+                            seg_ranges.append((vmaddr, vmaddr + span, arch_offset + fileoff))
                         if segname == b'__TEXT':
                             text_vmaddr = vmaddr
                         f.seek(cmd_start + 64)
@@ -803,7 +1140,11 @@ class MachOAnalyzer:
                     elif not is_64 and cmd == 0x01 and cmdsize >= 56:
                         f.seek(cmd_start + 8)
                         segname = f.read(16).rstrip(b'\x00')
-                        vmaddr = struct.unpack(f'{endian}I', f.read(4))[0]
+                        vmaddr, vmsize, fileoff, filesize = struct.unpack(f'{endian}IIII', f.read(16))
+                        seg_vmaddrs.append(vmaddr)
+                        span = filesize if filesize > 0 else vmsize
+                        if span > 0:
+                            seg_ranges.append((vmaddr, vmaddr + span, arch_offset + fileoff))
                         if segname == b'__TEXT':
                             text_vmaddr = vmaddr
                         f.seek(cmd_start + 48)
@@ -832,43 +1173,39 @@ class MachOAnalyzer:
                         f, fsize, arch_offset, fixups_off, fixups_size
                     )
 
+                dyld_binds: Dict[int, str] = {}
+                if bind_off or lazy_off:
+                    dyld_binds = MachOAnalyzer._read_dyld_info_binds(
+                        f, fsize, arch_offset, seg_vmaddrs, bind_off, bind_size, lazy_off, lazy_size, 8 if is_64 else 4
+                    )
+
+                def _read_cstr_at_va(v: int) -> Optional[str]:
+                    for v_st, v_en, f_bs in seg_ranges:
+                        if v_st <= v < v_en:
+                            s_off = f_bs + (v - v_st)
+                            if s_off < fsize:
+                                f.seek(s_off)
+                                raw_s = f.read(160).split(b'\x00', 1)[0]
+                                if raw_s and all(32 <= b <= 126 for b in raw_s):
+                                    return raw_s.decode('ascii')
+                            break
+                    return None
+
                 def _resolve_ptr(ptr: int, p_fmt: int) -> Tuple[Optional[int], Optional[str]]:
-                    if is_64 and chained_names:
-                        if p_fmt in (1, 5, 7):
-                            auth = (ptr >> 63) & 1
-                            bind = (ptr >> 62) & 1
-                            if bind:
-                                ordinal = (ptr & 0xFFFF) if p_fmt in (1, 5) else (ptr & 0xFFFFFF)
-                                if ordinal < len(chained_names):
-                                    return None, chained_names[ordinal]
-                                return None, None
-                            raw_off = (ptr & 0xFFFFFFFF) if auth else (ptr & 0x7FFFFFFFFFF)
-                            if raw_off in raw_strings or raw_off in sym_labels:
-                                return raw_off, None
+                    if not ptr:
+                        return None, None
+                    if is_64 and (chained_names or seg_ptr_fmt):
+                        t_va, ext_nm = MachOAnalyzer._decode_chained_ptr(ptr, p_fmt, text_vmaddr, chained_names)
+                        if ext_nm:
+                            return None, ext_nm
+                        if t_va is not None:
+                            if t_va in raw_strings or t_va in sym_labels:
+                                return t_va, None
                             if text_vmaddr:
-                                cand = text_vmaddr + (raw_off & 0xFFFFFFFF)
+                                cand = text_vmaddr + (t_va & 0xFFFFFFFF)
                                 if cand in raw_strings or cand in sym_labels:
                                     return cand, None
-                            return raw_off, None
-                        else:
-                            bind = (ptr >> 63) & 1
-                            if bind:
-                                ordinal = ptr & 0xFFFFFF
-                                if ordinal < len(chained_names):
-                                    return None, chained_names[ordinal]
-                                return None, None
-                            cand = ptr & 0xFFFFFFFFF
-                            if p_fmt == 6 and text_vmaddr:
-                                vm_cand = text_vmaddr + cand
-                                if vm_cand in raw_strings or vm_cand in sym_labels:
-                                    return vm_cand, None
-                            if cand in raw_strings or cand in sym_labels:
-                                return cand, None
-                            if text_vmaddr:
-                                vm_cand = text_vmaddr + (cand & 0xFFFFFFFF)
-                                if vm_cand in raw_strings or vm_cand in sym_labels:
-                                    return vm_cand, None
-                            return cand, None
+                        return t_va, None
 
                     if ptr in raw_strings or ptr in sym_labels:
                         return ptr, None
@@ -894,30 +1231,46 @@ class MachOAnalyzer:
                         for pos in range(0, len(sec_raw) - stride + 1, stride):
                             ptr = struct.unpack_from(ptr_fmt_char, sec_raw, pos + str_ptr_off)[0]
                             t_va, _ = _resolve_ptr(ptr, p_fmt)
-                            if t_va in raw_strings:
-                                txt = raw_strings[t_va]
+                            txt = raw_strings.get(t_va) if t_va else None
+                            if txt is None and t_va:
+                                txt = _read_cstr_at_va(t_va)
+                            if txt is not None:
                                 if len(txt) > 44:
                                     txt = txt[:41] + "..."
                                 refs[sec_addr + pos] = f'@"{txt}"'
                     elif sectname == b'__objc_selrefs':
                         for pos in range(0, len(sec_raw) - ptr_sz + 1, ptr_sz):
+                            slot_va = sec_addr + pos
+                            if slot_va in dyld_binds:
+                                refs[slot_va] = f'@selector("{dyld_binds[slot_va]}")'
+                                continue
                             ptr = struct.unpack_from(ptr_fmt_char, sec_raw, pos)[0]
                             t_va, ext_nm = _resolve_ptr(ptr, p_fmt)
                             if t_va in raw_strings:
-                                refs[sec_addr + pos] = f'@selector("{raw_strings[t_va]}")'
+                                refs[slot_va] = f'@selector("{raw_strings[t_va]}")'
                             elif ext_nm:
-                                refs[sec_addr + pos] = f'@selector("{ext_nm}")'
+                                refs[slot_va] = f'@selector("{ext_nm}")'
+                            elif t_va:
+                                direct_s = _read_cstr_at_va(t_va)
+                                if direct_s:
+                                    refs[slot_va] = f'@selector("{direct_s}")'
                     else:
                         for pos in range(0, len(sec_raw) - ptr_sz + 1, ptr_sz):
-                            ptr = struct.unpack_from(ptr_fmt_char, sec_raw, pos)[0]
-                            t_va, ext_nm = _resolve_ptr(ptr, p_fmt)
-                            cls_name = ext_nm or (sym_labels.get(t_va) if t_va else None)
+                            slot_va = sec_addr + pos
+                            if slot_va in dyld_binds:
+                                cls_name = dyld_binds[slot_va]
+                            else:
+                                ptr = struct.unpack_from(ptr_fmt_char, sec_raw, pos)[0]
+                                t_va, ext_nm = _resolve_ptr(ptr, p_fmt)
+                                cls_name = ext_nm or (sym_labels.get(t_va) if t_va else None)
+                                if cls_name == "__mh_execute_header":
+                                    cls_name = None
                             if cls_name:
                                 for pref in ("_OBJC_CLASS_$_", "_OBJC_METACLASS_$_", "OBJC_CLASS_$_"):
                                     if cls_name.startswith(pref):
                                         cls_name = cls_name[len(pref):]
                                         break
-                                refs[sec_addr + pos] = f'class:{cls_name}'
+                                refs[slot_va] = f'class:{cls_name}'
         except Exception:
             pass
         return refs
@@ -1026,7 +1379,6 @@ class MachOAnalyzer:
 
     @staticmethod
     def build_va_annotations(file_path: str, arch_offset: int = 0) -> Tuple[Dict[int, str], Dict[int, str]]:
-        """Return (va_to_comment, va_to_sym_name)."""
         va_comments: Dict[int, str] = {}
         va_labels: Dict[int, str] = {}
         raw_strings: Dict[int, str] = {}
@@ -1045,7 +1397,7 @@ class MachOAnalyzer:
             va = sym["va"]
             if not va:
                 continue
-            name = sym["name"]
+            name = sym.get("demangled") or sym["name"]
             kind = sym.get("kind", "SYM")
             if kind == "GOT":
                 va_comments[va] = f"got:{name}"
@@ -1067,6 +1419,10 @@ class MachOAnalyzer:
                     full_name = f"+[{c_name} {m['name']}]"
                     va_labels[m_va] = full_name
                     va_comments[m_va] = full_name
+            for iv in cls.get("ivars", []):
+                ova = iv.get("offset_va")
+                if ova:
+                    va_comments[ova] = f"ivar:{c_name}->{iv['name']}"
 
         objc_refs = MachOAnalyzer._extract_objc_and_cfstring_refs(file_path, arch_offset, raw_strings, va_labels)
         va_comments.update(objc_refs)
@@ -1087,6 +1443,9 @@ class MachOAnalyzer:
 
         try:
             fsize = os.path.getsize(file_path)
+            if fsize < 4:
+                return xrefs
+
             with open(file_path, 'rb') as f:
                 if arch_offset:
                     f.seek(arch_offset)
@@ -1150,29 +1509,6 @@ class MachOAnalyzer:
                 if not text_sections:
                     return xrefs
 
-                target_map: Dict[int, str] = {target_va: ""}
-                target_rel = target_va - text_vmaddr if (text_vmaddr and target_va >= text_vmaddr) else None
-
-                for s_name, s_addr, s_off, s_size in ptr_sections:
-                    if s_size > 32 * 1024 * 1024:
-                        continue
-                    f.seek(s_off)
-                    sec_bytes = f.read(s_size)
-                    limit = len(sec_bytes) - (len(sec_bytes) % 8)
-                    for pos in range(0, limit, 8):
-                        ptr = struct.unpack_from(f'{endian}Q', sec_bytes, pos)[0]
-                        matched = (ptr == target_va)
-                        if not matched and target_rel is not None:
-                            if (ptr & 0xFFFFFFFFF) in (target_va, target_rel):
-                                matched = True
-                            elif (ptr & (1 << 63)) and not (ptr & (1 << 62)) and (ptr & 0xFFFFFFFF) == target_rel:
-                                matched = True
-                        if matched:
-                            if s_name == '__cfstring' and (pos % 32) == 16:
-                                target_map[s_addr + pos - 16] = s_name
-                            else:
-                                target_map[s_addr + pos] = s_name
-
                 if sym_index is None:
                     syms = [
                         s for s in MachOAnalyzer.extract_symbols(file_path, arch_offset, include_stubs=False)
@@ -1180,7 +1516,7 @@ class MachOAnalyzer:
                     ]
                     syms.sort(key=lambda x: x["va"])
                     sym_vas = [s["va"] for s in syms]
-                    sym_names = [s["name"] for s in syms]
+                    sym_names = [s.get("demangled") or s["name"] for s in syms]
                 else:
                     sym_vas, sym_names = sym_index
 
@@ -1192,152 +1528,187 @@ class MachOAnalyzer:
                         return sym_names[i]
                     return ""
 
-                for sec_addr, sec_off, sec_size in text_sections:
-                    f.seek(sec_off)
-                    raw_text = f.read(sec_size)
-                    limit = len(raw_text) - (len(raw_text) % 4)
-                    mv = memoryview(raw_text)[:limit]
-                    adrp_pages: Dict[int, Tuple[int, int]] = {}
+                target_map: Dict[int, str] = {target_va: ""}
+                target_rel = target_va - text_vmaddr if (text_vmaddr and target_va >= text_vmaddr) else None
+                chunk_bytes = 4 * 1024 * 1024
 
-                    for idx, (insn,) in enumerate(struct.iter_unpack(f'{endian}I', mv)):
-                        cur_va = sec_addr + idx * 4
-                        cur_off = sec_off + idx * 4
-
-                        if (insn & 0x9F000000) == 0x90000000:
-                            immlo = (insn >> 29) & 0x3
-                            immhi = (insn >> 5) & 0x7FFFF
-                            imm = _sign_extend((immhi << 2) | immlo, 21)
-                            rd = insn & 0x1F
-                            if rd != 31:
-                                adrp_pages[rd] = ((cur_va & ~0xFFF) + (imm << 12), idx)
+                with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+                    for s_name, s_addr, s_off, s_size in ptr_sections:
+                        if s_size > 32 * 1024 * 1024:
                             continue
-
-                        if (insn & 0x9F000000) == 0x10000000:
-                            immlo = (insn >> 29) & 0x3
-                            immhi = (insn >> 5) & 0x7FFFF
-                            imm = _sign_extend((immhi << 2) | immlo, 21)
-                            rd = insn & 0x1F
-                            adrp_pages.pop(rd, None)
-                            t_va = cur_va + imm
-                            if t_va in target_map:
-                                via = target_map[t_va]
-                                kind = f"ADR -> {via}" if via else "ADR"
-                                xrefs.append({
-                                    "va": cur_va,
-                                    "offset": cur_off,
-                                    "kind": kind,
-                                    "func": _resolve_func(cur_va),
-                                })
-                                if len(xrefs) >= max_results:
-                                    return xrefs
-                            continue
-
-                        if (insn & 0xFF800000) == 0x91000000:
-                            imm12 = (insn >> 10) & 0xFFF
-                            rn = (insn >> 5) & 0x1F
-                            rd = insn & 0x1F
-                            if rn in adrp_pages:
-                                page, adrp_idx = adrp_pages[rn]
-                                if idx - adrp_idx <= 32:
-                                    t_va = page + imm12
-                                    if t_va in target_map:
-                                        via = target_map[t_va]
-                                        kind = f"ADRP+ADD -> {via}" if via else "ADRP+ADD"
-                                        xrefs.append({
-                                            "va": cur_va,
-                                            "offset": cur_off,
-                                            "kind": kind,
-                                            "func": _resolve_func(cur_va),
-                                        })
-                                        if len(xrefs) >= max_results:
-                                            return xrefs
-                            adrp_pages.pop(rd, None)
-                            continue
-
-                        if (insn & 0xFFC00000) == 0xF9400000:
-                            imm12 = ((insn >> 10) & 0xFFF) << 3
-                            rn = (insn >> 5) & 0x1F
-                            rt = insn & 0x1F
-                            if rn in adrp_pages:
-                                page, adrp_idx = adrp_pages[rn]
-                                if idx - adrp_idx <= 32:
-                                    t_va = page + imm12
-                                    if t_va in target_map:
-                                        via = target_map[t_va]
-                                        kind = f"ADRP+LDR -> {via}" if via else "ADRP+LDR"
-                                        xrefs.append({
-                                            "va": cur_va,
-                                            "offset": cur_off,
-                                            "kind": kind,
-                                            "func": _resolve_func(cur_va),
-                                        })
-                                        if len(xrefs) >= max_results:
-                                            return xrefs
-                            adrp_pages.pop(rt, None)
-                            continue
-
-                        if (insn & 0x7C000000) == 0x14000000:
-                            imm26 = _sign_extend(insn & 0x03FFFFFF, 26) << 2
-                            if cur_va + imm26 == target_va:
-                                mnem = "BL" if ((insn >> 31) & 1) else "B"
-                                xrefs.append({
-                                    "va": cur_va,
-                                    "offset": cur_off,
-                                    "kind": mnem,
-                                    "func": _resolve_func(cur_va),
-                                })
-                                if len(xrefs) >= max_results:
-                                    return xrefs
-                            continue
-
-                        if (insn & 0xFF000010) == 0x54000000 or (insn & 0x7E000000) == 0x34000000:
-                            imm19 = _sign_extend((insn >> 5) & 0x7FFFF, 19) << 2
-                            if cur_va + imm19 == target_va:
-                                if (insn & 0xFF000010) == 0x54000000:
-                                    kind = "B.cond"
+                        sec_bytes = mm[s_off:s_off + s_size]
+                        limit = len(sec_bytes) - (len(sec_bytes) % 8)
+                        for pos in range(0, limit, 8):
+                            ptr = struct.unpack_from(f'{endian}Q', sec_bytes, pos)[0]
+                            matched = (ptr == target_va)
+                            if not matched and target_rel is not None:
+                                if (ptr & 0xFFFFFFFFF) in (target_va, target_rel):
+                                    matched = True
+                                elif not ((ptr >> 62) & 0x3) and (ptr & 0x7FFFFFFFFFF) in (target_va, target_rel):
+                                    matched = True
+                                elif (ptr & (1 << 63)) and not (ptr & (1 << 62)) and (ptr & 0xFFFFFFFF) == target_rel:
+                                    matched = True
+                            if matched:
+                                if s_name == '__cfstring' and (pos % 32) == 16:
+                                    target_map[s_addr + pos - 16] = s_name
                                 else:
-                                    kind = "CBNZ" if ((insn >> 24) & 1) else "CBZ"
-                                xrefs.append({
-                                    "va": cur_va,
-                                    "offset": cur_off,
-                                    "kind": kind,
-                                    "func": _resolve_func(cur_va),
-                                })
-                                if len(xrefs) >= max_results:
-                                    return xrefs
-                            continue
+                                    target_map[s_addr + pos] = s_name
 
-                        if (insn & 0x7E000000) == 0x36000000:
-                            imm14 = _sign_extend((insn >> 5) & 0x3FFF, 14) << 2
-                            if cur_va + imm14 == target_va:
-                                kind = "TBNZ" if ((insn >> 24) & 1) else "TBZ"
-                                xrefs.append({
-                                    "va": cur_va,
-                                    "offset": cur_off,
-                                    "kind": kind,
-                                    "func": _resolve_func(cur_va),
-                                })
-                                if len(xrefs) >= max_results:
-                                    return xrefs
-                            continue
+                    for sec_addr, sec_off, sec_size in text_sections:
+                        limit = sec_size - (sec_size % 4)
+                        adrp_pages: Dict[int, Tuple[int, int]] = {}
+                        pos_rel = 0
 
-                        if (insn & 0x3F000000) == 0x18000000:
-                            imm19 = _sign_extend((insn >> 5) & 0x7FFFF, 19) << 2
-                            if cur_va + imm19 in target_map:
-                                rt = insn & 0x1F
-                                adrp_pages.pop(rt, None)
-                                xrefs.append({
-                                    "va": cur_va,
-                                    "offset": cur_off,
-                                    "kind": "LDR lit",
-                                    "func": _resolve_func(cur_va),
-                                })
-                                if len(xrefs) >= max_results:
-                                    return xrefs
-                            continue
+                        while pos_rel < limit:
+                            take = min(chunk_bytes, limit - pos_rel)
+                            take -= (take % 4)
+                            if take <= 0:
+                                break
+                            chunk = mm[sec_off + pos_rel:sec_off + pos_rel + take]
+                            base_idx = pos_rel // 4
 
-                        if insn in (0xD65F03C0, 0xD65F0FFF, 0xD65F0BFF):
-                            adrp_pages.clear()
+                            for local_idx, (insn,) in enumerate(struct.iter_unpack(f'{endian}I', chunk)):
+                                idx = base_idx + local_idx
+                                cur_va = sec_addr + idx * 4
+                                cur_off = sec_off + idx * 4
+
+                                if (insn & 0x9F000000) == 0x90000000:
+                                    immlo = (insn >> 29) & 0x3
+                                    immhi = (insn >> 5) & 0x7FFFF
+                                    imm = _sign_extend((immhi << 2) | immlo, 21)
+                                    rd = insn & 0x1F
+                                    if rd != 31:
+                                        adrp_pages[rd] = ((cur_va & ~0xFFF) + (imm << 12), idx)
+                                    continue
+
+                                if (insn & 0x9F000000) == 0x10000000:
+                                    immlo = (insn >> 29) & 0x3
+                                    immhi = (insn >> 5) & 0x7FFFF
+                                    imm = _sign_extend((immhi << 2) | immlo, 21)
+                                    rd = insn & 0x1F
+                                    adrp_pages.pop(rd, None)
+                                    t_va = cur_va + imm
+                                    if t_va in target_map:
+                                        via = target_map[t_va]
+                                        kind = f"ADR -> {via}" if via else "ADR"
+                                        xrefs.append({
+                                            "va": cur_va,
+                                            "offset": cur_off,
+                                            "kind": kind,
+                                            "func": _resolve_func(cur_va),
+                                        })
+                                        if len(xrefs) >= max_results:
+                                            return xrefs
+                                    continue
+
+                                if (insn & 0xFF800000) == 0x91000000:
+                                    imm12 = (insn >> 10) & 0xFFF
+                                    rn = (insn >> 5) & 0x1F
+                                    rd = insn & 0x1F
+                                    if rn in adrp_pages:
+                                        page, adrp_idx = adrp_pages[rn]
+                                        if idx - adrp_idx <= 32:
+                                            t_va = page + imm12
+                                            if t_va in target_map:
+                                                via = target_map[t_va]
+                                                kind = f"ADRP+ADD -> {via}" if via else "ADRP+ADD"
+                                                xrefs.append({
+                                                    "va": cur_va,
+                                                    "offset": cur_off,
+                                                    "kind": kind,
+                                                    "func": _resolve_func(cur_va),
+                                                })
+                                                if len(xrefs) >= max_results:
+                                                    return xrefs
+                                    adrp_pages.pop(rd, None)
+                                    continue
+
+                                if (insn & 0xFFC00000) == 0xF9400000:
+                                    imm12 = ((insn >> 10) & 0xFFF) << 3
+                                    rn = (insn >> 5) & 0x1F
+                                    rt = insn & 0x1F
+                                    if rn in adrp_pages:
+                                        page, adrp_idx = adrp_pages[rn]
+                                        if idx - adrp_idx <= 32:
+                                            t_va = page + imm12
+                                            if t_va in target_map:
+                                                via = target_map[t_va]
+                                                kind = f"ADRP+LDR -> {via}" if via else "ADRP+LDR"
+                                                xrefs.append({
+                                                    "va": cur_va,
+                                                    "offset": cur_off,
+                                                    "kind": kind,
+                                                    "func": _resolve_func(cur_va),
+                                                })
+                                                if len(xrefs) >= max_results:
+                                                    return xrefs
+                                    adrp_pages.pop(rt, None)
+                                    continue
+
+                                if (insn & 0x7C000000) == 0x14000000:
+                                    imm26 = _sign_extend(insn & 0x03FFFFFF, 26) << 2
+                                    if cur_va + imm26 == target_va:
+                                        mnem = "BL" if ((insn >> 31) & 1) else "B"
+                                        xrefs.append({
+                                            "va": cur_va,
+                                            "offset": cur_off,
+                                            "kind": mnem,
+                                            "func": _resolve_func(cur_va),
+                                        })
+                                        if len(xrefs) >= max_results:
+                                            return xrefs
+                                    continue
+
+                                if (insn & 0xFF000010) == 0x54000000 or (insn & 0x7E000000) == 0x34000000:
+                                    imm19 = _sign_extend((insn >> 5) & 0x7FFFF, 19) << 2
+                                    if cur_va + imm19 == target_va:
+                                        if (insn & 0xFF000010) == 0x54000000:
+                                            kind = "B.cond"
+                                        else:
+                                            kind = "CBNZ" if ((insn >> 24) & 1) else "CBZ"
+                                        xrefs.append({
+                                            "va": cur_va,
+                                            "offset": cur_off,
+                                            "kind": kind,
+                                            "func": _resolve_func(cur_va),
+                                        })
+                                        if len(xrefs) >= max_results:
+                                            return xrefs
+                                    continue
+
+                                if (insn & 0x7E000000) == 0x36000000:
+                                    imm14 = _sign_extend((insn >> 5) & 0x3FFF, 14) << 2
+                                    if cur_va + imm14 == target_va:
+                                        kind = "TBNZ" if ((insn >> 24) & 1) else "TBZ"
+                                        xrefs.append({
+                                            "va": cur_va,
+                                            "offset": cur_off,
+                                            "kind": kind,
+                                            "func": _resolve_func(cur_va),
+                                        })
+                                        if len(xrefs) >= max_results:
+                                            return xrefs
+                                    continue
+
+                                if (insn & 0x3F000000) == 0x18000000:
+                                    imm19 = _sign_extend((insn >> 5) & 0x7FFFF, 19) << 2
+                                    if cur_va + imm19 in target_map:
+                                        rt = insn & 0x1F
+                                        adrp_pages.pop(rt, None)
+                                        xrefs.append({
+                                            "va": cur_va,
+                                            "offset": cur_off,
+                                            "kind": "LDR lit",
+                                            "func": _resolve_func(cur_va),
+                                        })
+                                        if len(xrefs) >= max_results:
+                                            return xrefs
+                                    continue
+
+                                if insn in (0xD65F03C0, 0xD65F0FFF, 0xD65F0BFF):
+                                    adrp_pages.clear()
+
+                            pos_rel += take
         except Exception:
             pass
         return xrefs
