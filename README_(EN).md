@@ -234,7 +234,7 @@ ipa_patcher/
 │   ├── __init__.py
 │   ├── constants.py        # Mach-O constants (MH_PIE, DYLIB_CMD_TYPES, LC_*, FAT64), limits, VERSION
 │   ├── macho.py            # Mach-O/FAT64 parser, LOAD/WEAK/REEXPORT/UPWARD, RPATH, ASLR (32-bit guard), Strip,
-│   │                       # patch_min_os_version (LC_BUILD_VERSION), Ad-Hoc signing (XML + ASN.1 DER)
+│   │                       patch_min_os_version (LC_BUILD_VERSION), Ad-Hoc signing (XML + ASN.1 DER)
 │   ├── substrate.py        # Relinks Substrate/ElleKit dependencies to sb.dylib, scans suspicious calls
 │   ├── tweak_injector.py   # Multi-tweak injector, deb/ar/tar extractor, .appex selector, dependency resolver
 │   ├── tweak_remover.py    # Deep analysis & removal of injected tweaks
@@ -261,7 +261,7 @@ ipa_patcher/
 ├── hex_patcher/            # HEX PATCHER, ARM64 REVERSE ENGINEERING & BINARYVIEW API
 │   ├── __init__.py
 │   ├── interactive.py      # Mobile CLI: search, context, string replace, VA calculator,
-│   │                       # ARM64 patches, disassembler view, Recon, XREFs, REPL & plugin launcher
+│   │                       ARM64 patches, disassembler view, Recon, XREFs, REPL & plugin launcher
 │   ├── json_patcher.py     # JSON patch import/export
 │   ├── JSON_Patches/       # Saved JSON patch sets directory
 │   │
@@ -274,7 +274,7 @@ ipa_patcher/
 │   ├── analyzers/          # Analyzers
 │   │   ├── __init__.py
 │   │   ├── macho.py        # Mach-O analyzer: VA ↔ Offset, LC_SYMTAB, __stubs/__got (Chained Fixups & dyld_info),
-│   │   │                   # __objc_classlist (classes/methods/ivars), __swift5_types, ObjC/CSTR strings, XREFs
+│   │   │                   __objc_classlist (classes/methods/ivars), __swift5_types, ObjC/CSTR strings, XREFs
 │   │   ├── arm64_disasm.py # Pure-Python ARM64 (AArch64) disassembler with ADRP+ADD/LDR annotations
 │   │   ├── demangler.py    # Pure-Python C++ (_Z / __Z) and Swift (_$s / $s) symbol demangler
 │   │   └── search.py       # Wildcard/mask search (MaskSearcher)
@@ -282,7 +282,7 @@ ipa_patcher/
 │   ├── scripting/          # Scripting, Decompiler & Analysis Engine (Mini Binary Ninja)
 │   │   ├── __init__.py
 │   │   ├── binary_view.py  # BinaryView (.bndb cache), Function, BasicBlock, AppBundle,
-│   │   │                   # ARM64 assembler (asm/patch_asm), Python console & .py plugin runner
+│   │   │                   ARM64 assembler (asm/patch_asm), Python console & .py plugin runner
 │   │   └── decompiler.py   # SSA MicroDecompiler (Micro-IL, dominators, loops, jump-table, Pseudo-C, SVG/HTML CFG)
 │   │
 │   ├── managers/           # Managers
