@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 import struct
 
-VERSION = "1.2.3"
+VERSION = "1.2.4"
 
 MH_MAGIC_64 = 0xfeedfacf
 MH_CIGAM_64 = 0xcffaedfe
@@ -292,18 +292,18 @@ PATCH_TYPES = {
 
 ADVANCED_PATCH_NAMES = {
     'lower_ios': "Понижение iOS",
-    'remove_supported_devices': "Удаление ограничений по моделям",
+    'remove_supported_devices': "Удаление ограничений по моделям",
     'remove_plugins': "Удаление плагинов",
     'remove_watch': "Удаление Apple Watch",
     'remove_url_schemes': "Удаление URL-схем",
-    'fix_white_icon': "Фикс белой иконки",
+    'fix_white_icon': "Фикс белой иконки",
 }
 
 WEB_TRANSFER_DEFAULTS = {
     'PORT': 8080,
     'MAX_FILE_SIZE': 5 * 1024 * 1024 * 1024,
     'ALLOWED_EXTENSIONS': {'.ipa', '.tipa', '.zip', '.deb', '.dylib'},
-    'RATE_LIMIT': 5,
+    'RATE_LIMIT': 60,
     'BAN_THRESHOLD': 5,
     'BAN_DURATION': 600,
     'SESSION_TIMEOUT': 300,
