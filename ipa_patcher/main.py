@@ -419,7 +419,6 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
     deep_version_mode = False
     target_is_tipa = bool(is_tipa)
     info_plist_path = os.path.join(app_dir, "Info.plist")
-    plist_changes = {}
 
     assets_dir = os.path.join(script_dir, "assets")
     os.makedirs(assets_dir, exist_ok=True)
@@ -950,7 +949,6 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                         changes['name'] = fm_plist_changes.get('name')
                     if 'build' in fm_plist_changes:
                         changes['build'] = fm_plist_changes.get('build')
-                    plist_changes.update(fm_plist_changes)
 
                 if fm_plist_data:
                     plist_data = fm_plist_data
@@ -989,22 +987,6 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
             orig_build = original.get('CFBundleVersion')
             if cur_build and cur_build != orig_build and 'build' not in changes:
                 changes['build'] = cur_build
-
-            if plist_changes:
-                if 'version' in plist_changes:
-                    changes['version'] = plist_changes.get('version')
-                    changes['version_old'] = plist_changes.get('version_old', original.get('CFBundleShortVersionString', '1.0'))
-                    if 'version_deep' in plist_changes:
-                        changes['version_deep'] = plist_changes.get('version_deep')
-                if 'bundle_id' in plist_changes:
-                    changes['bundle_id'] = plist_changes.get('bundle_id')
-                    changes['bundle_old'] = plist_changes.get('bundle_old', original.get('CFBundleIdentifier', ''))
-                    if 'bundle_deep' in plist_changes:
-                        changes['bundle_deep'] = plist_changes.get('bundle_deep')
-                if 'name' in plist_changes:
-                    changes['name'] = plist_changes.get('name')
-                if 'build' in plist_changes:
-                    changes['build'] = plist_changes.get('build')
 
             for key, value in changes.items():
                 if key == 'name':
@@ -1060,12 +1042,7 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                 elif key in ('substrate_mode', 'target_format'):
                     real_changes[key] = value
 
-            if plist_changes:
-                if 'version_deep' in plist_changes:
-                    deep_version_mode = plist_changes.get('version_deep', False)
-                if 'bundle_deep' in plist_changes:
-                    deep_bundle_mode = plist_changes.get('bundle_deep', False)
-            elif 'version_deep' in changes:
+            if 'version_deep' in changes:
                 deep_version_mode = changes.get('version_deep', False)
             if 'bundle_deep' in changes:
                 deep_bundle_mode = changes.get('bundle_deep', False)
@@ -1722,7 +1699,8 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                 color_print(t("thin_cancelled"), 'yellow')
                 continue
 
-            backup_path = os.path.join(app_dir, f"{os.path.basename(main_executable)}.bak_thin")
+            os.makedirs(BACKUP_DIR, exist_ok=True)
+            backup_path = os.path.join(BACKUP_DIR, f"{os.path.basename(main_executable)}.bak_thin")
             try:
                 shutil.copy2(main_executable, backup_path)
                 color_print(t("thin_bak_ok", name=os.path.basename(backup_path)), 'green')
