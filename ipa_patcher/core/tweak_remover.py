@@ -548,12 +548,30 @@ def remove_tweaks_deep(app_dir, plist_data, selected_ids, remove_orphan_substrat
         nonlocal freed_bytes
         if not rel_p:
             return
-        fp = os.path.realpath(os.path.join(app_real, rel_p))
-        if not fp.startswith(app_real + os.sep) or not os.path.exists(fp):
+        cand = os.path.normpath(os.path.join(app_real, rel_p))
+        if not cand.startswith(app_real + os.sep) or not os.path.lexists(cand):
             return
+        if os.path.islink(cand):
+            if not (os.path.realpath(os.path.dirname(cand)) + os.sep).startswith(app_real + os.sep):
+                return
+            fp = cand
+        else:
+            fp = os.path.realpath(cand)
+            if not fp.startswith(app_real + os.sep):
+                return
         try:
-            if os.path.isdir(fp):
-                sz = sum(os.path.getsize(os.path.join(r, fn)) for r, _, fs in os.walk(fp) for fn in fs)
+            if os.path.islink(fp):
+                freed_bytes += os.lstat(fp).st_size
+                os.unlink(fp)
+            elif os.path.isdir(fp):
+                sz = 0
+                for r, _, fs in os.walk(fp):
+                    for fn in fs:
+                        cfp = os.path.join(r, fn)
+                        try:
+                            sz += os.lstat(cfp).st_size if os.path.islink(cfp) else os.path.getsize(cfp)
+                        except OSError:
+                            pass
                 shutil.rmtree(fp, ignore_errors=True)
                 freed_bytes += sz
             else:
@@ -611,7 +629,7 @@ def remove_tweaks_deep(app_dir, plist_data, selected_ids, remove_orphan_substrat
                 orphan_insts = set()
                 for inst in get_load_dylibs(ex["path"]):
                     _, rel_p = resolve_dylib_in_app(app_real, ex["path"], inst, ex_rpaths)
-                    if (rel_p and rel_p in orphan_rels) or _is_substrate_name(inst) and inst not in target_names_direct:
+                    if (rel_p and rel_p in orphan_rels) or (_is_substrate_name(inst) and inst not in target_names_direct):
                         if rel_p is None or rel_p in orphan_rels:
                             orphan_insts.add(inst)
                 if orphan_insts:
