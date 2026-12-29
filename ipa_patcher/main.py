@@ -1962,10 +1962,32 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                 color_print(t("thin_no_exec"), 'red')
                 continue
 
+            main_real = os.path.realpath(main_exec)
             aslr_on = is_aslr_enabled(main_exec)
             sig_on = has_code_signature(main_exec)
             bitness = get_binary_bitness(main_exec)
             is_32bit_only = bitness.get("is_32bit_only", False)
+
+            appex_signed = []
+            other_signed = []
+            seen_reals = {main_real}
+            for root, _, files in os.walk(app_dir):
+                for fn in files:
+                    if fn.startswith("._"):
+                        continue
+                    fp = os.path.join(root, fn)
+                    if os.path.islink(fp) or not os.path.isfile(fp):
+                        continue
+                    rp = os.path.realpath(fp)
+                    if rp in seen_reals:
+                        continue
+                    if is_macho_binary(fp) and has_code_signature(fp):
+                        seen_reals.add(rp)
+                        rel_parts = os.path.relpath(fp, app_dir).split(os.sep)
+                        if any(p.lower().endswith(".appex") for p in rel_parts[:-1]):
+                            appex_signed.append(fp)
+                        else:
+                            other_signed.append(fp)
 
             if is_32bit_only:
                 arch_label = "32-bit"
@@ -1978,6 +2000,14 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
             print(_tr("mo_arch_status", "  Архитектура: {arch}", "  Architecture: {arch}", arch=arch_label))
             print(t("mo_aslr_status", val=t("yes") if aslr_on else t("no")))
             print(t("mo_sig_status", val=t("yes") if sig_on else t("no")))
+            if appex_signed or other_signed:
+                print(_tr(
+                    "mo_extra_sig_status",
+                    "  Подписанных расширений (.appex): {appex} | прочих Mach-O: {other}",
+                    "  Signed extensions (.appex): {appex} | other Mach-O: {other}",
+                    appex=len(appex_signed),
+                    other=len(other_signed),
+                ))
             print("")
             if is_32bit_only:
                 print(t("mo_m1"))
@@ -2043,7 +2073,7 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
 
             os.makedirs(BACKUP_DIR, exist_ok=True)
             bak_path = os.path.join(BACKUP_DIR, f"{os.path.basename(main_exec)}.bak_macho")
-            if not os.path.exists(bak_path):
+            if (run_aslr or (run_strip and sig_on) or mo_choice == "4") and not os.path.exists(bak_path):
                 try:
                     shutil.copy2(main_exec, bak_path)
                 except Exception:
@@ -2068,6 +2098,78 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                 else:
                     color_print(t("mo_sig_err"), 'red')
 
+                if appex_signed or other_signed:
+                    color_print(
+                        _tr(
+                            "mo_strip_extra_hdr",
+                            "\nВырезать подпись (LC_CODE_SIGNATURE) и у вложенных Mach-O?",
+                            "\nAlso strip LC_CODE_SIGNATURE from embedded Mach-O files?",
+                        ),
+                        'cyan',
+                    )
+                    if appex_signed:
+                        print(_tr(
+                            "mo_strip_extra_1",
+                            "  1) Только расширения .appex ({count})",
+                            "  1) .appex extensions only ({count})",
+                            count=len(appex_signed),
+                        ))
+                    print(_tr(
+                        "mo_strip_extra_2",
+                        "  2) Все Mach-O внутри .app (.appex + .dylib + .framework + утилиты) ({count})",
+                        "  2) All Mach-O inside .app (.appex + .dylib + .framework + tools) ({count})",
+                        count=len(appex_signed) + len(other_signed),
+                    ))
+                    print(_tr("mo_strip_extra_0", "  0) Пропустить", "  0) Skip"))
+
+                    strip_scope = ask_input(t("your_choice"), "1" if appex_signed else "0").strip()
+                    extra_targets = []
+                    if strip_scope == "1" and appex_signed:
+                        extra_targets = appex_signed
+                    elif strip_scope == "2":
+                        extra_targets = appex_signed + other_signed
+
+                    if extra_targets:
+                        stripped_extra = 0
+                        failed_extra = 0
+                        for fp in extra_targets:
+                            rel_p = os.path.relpath(fp, app_dir)
+                            extra_bak = os.path.join(BACKUP_DIR, f"{os.path.basename(fp)}.bak_macho")
+                            if not os.path.exists(extra_bak):
+                                try:
+                                    shutil.copy2(fp, extra_bak)
+                                except Exception:
+                                    pass
+                            if strip_code_signature(fp):
+                                stripped_extra += 1
+                            else:
+                                failed_extra += 1
+                                color_print(f"  [WARN] Strip failed: {rel_p}", 'yellow')
+
+                        if stripped_extra > 0:
+                            color_print(
+                                _tr(
+                                    "mo_strip_extra_ok",
+                                    "[SUCCESS] Дополнительно вырезана подпись у Mach-O файлов: {count}",
+                                    "[SUCCESS] Additionally stripped signature from {count} Mach-O file(s)",
+                                    count=stripped_extra,
+                                ),
+                                'green',
+                            )
+                            modified = True
+                            changes["sig_stripped"] = True
+                            changes.pop("adhoc_signed", None)
+                        if failed_extra > 0:
+                            color_print(
+                                _tr(
+                                    "mo_strip_extra_fail",
+                                    "[WARN] Не удалось вырезать подпись у {count} файл(ов).",
+                                    "[WARN] Failed to strip signature from {count} file(s).",
+                                    count=failed_extra,
+                                ),
+                                'yellow',
+                            )
+
             if mo_choice == "4":
                 ent_data = None
                 ent_path = os.path.join(app_dir, "entitlements.plist")
@@ -2089,15 +2191,19 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
 
                     if ask_yes_no(t("mo_adhoc_all_q"), default=False):
                         signed_extra = 0
-                        main_real = os.path.realpath(main_exec)
+                        signed_reals = {main_real}
                         for root, _, files in os.walk(app_dir):
                             for fn in files:
                                 if fn.startswith("._"):
                                     continue
                                 fp = os.path.join(root, fn)
-                                if os.path.realpath(fp) == main_real:
+                                if os.path.islink(fp) or not os.path.isfile(fp):
                                     continue
-                                if os.path.isfile(fp) and is_macho_binary(fp):
+                                rp = os.path.realpath(fp)
+                                if rp in signed_reals:
+                                    continue
+                                if is_macho_binary(fp):
+                                    signed_reals.add(rp)
                                     if adhoc_sign_binary(fp, preserve_entitlements=True):
                                         signed_extra += 1
                         color_print(t("mo_adhoc_extra_ok", count=signed_extra), 'green')
