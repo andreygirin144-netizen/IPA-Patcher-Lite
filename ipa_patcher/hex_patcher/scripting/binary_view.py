@@ -1058,6 +1058,26 @@ class BinaryView:
             if t_clean.lower().startswith("0x"):
                 return int(t_clean, 16)
 
+            sel_match = None
+            if t_clean.startswith('@selector("') and t_clean.endswith('")'):
+                sel_match = t_clean[11:-2]
+            elif t_clean.startswith('@selector(') and t_clean.endswith(')'):
+                sel_match = t_clean[10:-1].strip().strip('"').strip("'")
+
+            if sel_match:
+                for s in self.strings(sel_match):
+                    if s.get("name") == sel_match and s.get("kind") == "METH" and s.get("va"):
+                        return s["va"]
+                for s in self.strings(sel_match):
+                    if s.get("name") == sel_match and s.get("va"):
+                        return s["va"]
+                canonical_sel = f'@selector("{sel_match}")'
+                self._ensure_annotations()
+                for c_va, c_txt in self._va_comments.items():
+                    if c_txt == canonical_sel:
+                        return c_va
+                raise ValueError(f"Cannot resolve selector to VA: {t_clean}")
+
             for uva, uname in self._user_names.items():
                 if uname == t_clean:
                     return uva
