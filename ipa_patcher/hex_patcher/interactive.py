@@ -5,6 +5,7 @@ import mmap
 import struct
 import sys
 import textwrap
+import fnmatch
 from typing import Optional, List, Dict, Any, Tuple
 from .core.engine import PatchEngine
 from .utils.hex_utils import HexUtils
@@ -2275,6 +2276,201 @@ class InteractiveCli:
         if JsonPatcher.save(patch_data, patch_path):
             color_print(t("hp_save_ok", path=patch_path), 'green')
 
+    def _browse_app_files(self) -> Optional[str]:
+        if not self.app_dir or not os.path.isdir(self.app_dir):
+            color_print(t("hp_pick_empty"), 'red')
+            return None
+
+        from core.macho import is_macho_binary
+
+        real_app_dir = os.path.realpath(self.app_dir)
+        current_dir = real_app_dir
+        search_mode = False
+        search_results = []
+        text_exts = (
+            '.txt', '.plist', '.json', '.strings', '.xml',
+            '.html', '.css', '.js', '.py', '.sh', '.c', '.h', '.m'
+        )
+
+        def _is_safe(path: str) -> bool:
+            real_path = os.path.realpath(path)
+            if real_path == real_app_dir:
+                return True
+            base_sep = real_app_dir if real_app_dir.endswith(os.sep) else real_app_dir + os.sep
+            return real_path.startswith(base_sep)
+
+        def _count_items(dir_path: str) -> int:
+            try:
+                cnt = 0
+                with os.scandir(dir_path) as it:
+                    for _ in it:
+                        cnt += 1
+                return cnt
+            except OSError:
+                return -1
+
+        def _check_macho(file_path: str) -> bool:
+            try:
+                if os.path.islink(file_path) or not os.path.isfile(file_path):
+                    return False
+                return is_macho_binary(file_path)
+            except Exception:
+                return False
+
+        def _search(pattern: str, root_dir: str) -> list:
+            results = []
+            pat = pattern.lower()
+            for root, dirs, files in os.walk(root_dir):
+                for d in sorted(dirs, key=str.lower):
+                    if fnmatch.fnmatch(d.lower(), pat) or pat in d.lower():
+                        full_path = os.path.join(root, d)
+                        rel_path = os.path.relpath(full_path, real_app_dir)
+                        results.append((full_path, rel_path, True, ""))
+                for f in sorted(files, key=str.lower):
+                    if fnmatch.fnmatch(f.lower(), pat) or pat in f.lower():
+                        full_path = os.path.join(root, f)
+                        rel_path = os.path.relpath(full_path, real_app_dir)
+                        try:
+                            size_str = format_file_size(os.path.getsize(full_path))
+                        except Exception:
+                            size_str = "? B"
+                        results.append((full_path, rel_path, False, size_str))
+            return results
+
+        while True:
+            rel_cur = os.path.relpath(current_dir, real_app_dir)
+            display_path = "Root" if rel_cur == "." else rel_cur
+
+            if search_mode:
+                color_print(t("fe_br_search_hdr", path=display_path), 'cyan')
+                print("=" * 49)
+                if not search_results:
+                    color_print(t("fe_br_nothing_found"), 'yellow')
+                else:
+                    color_print(t("fe_br_found_cnt", count=len(search_results)), 'green')
+                    for idx, (full_p, rel_p, is_dir, size_str) in enumerate(search_results, 1):
+                        if is_dir:
+                            color_print(f"  {idx}) [DIR] {rel_p}", 'blue')
+                        elif _check_macho(full_p):
+                            color_print(f"  {idx}) [Mach-O] {rel_p} ({size_str})", 'hotpink')
+                        else:
+                            color_print(f"  {idx}) {rel_p} ({size_str})", 'white')
+                print(t("fe_br_new_search"))
+                print(t("fe_br_clear_search"))
+                print(t("fe_back_0"))
+
+                choice = ask_input(t("fe_br_select_item"), "0").strip()
+                if choice == "0":
+                    search_mode = False
+                    search_results = []
+                    continue
+                if choice.lower() == "s":
+                    pattern = ask_input(t("fe_br_search_prompt")).strip()
+                    if pattern:
+                        search_results = _search(pattern, real_app_dir)
+                        color_print(t("fe_br_found_info", count=len(search_results)), 'green')
+                    continue
+                if choice.lower() == "c":
+                    search_results = []
+                    color_print(t("fe_br_search_cleared"), 'yellow')
+                    continue
+                if choice.isdigit() and 1 <= int(choice) <= len(search_results):
+                    sel_path, _, is_dir, _ = search_results[int(choice) - 1]
+                    if not _is_safe(sel_path):
+                        color_print(t("fe_br_escape_warn"), 'yellow')
+                        continue
+                    if is_dir:
+                        current_dir = os.path.realpath(sel_path)
+                        search_mode = False
+                        search_results = []
+                    elif os.path.isfile(sel_path):
+                        color_print(t("hp_pick_chosen", name=os.path.basename(sel_path)), 'green')
+                        return sel_path
+                    else:
+                        color_print(t("fe_invalid_choice"), 'red')
+                else:
+                    color_print(t("fe_invalid_choice"), 'red')
+                continue
+
+            color_print(t("fe_br_fm_hdr", path=display_path), 'cyan')
+            print("=" * 49)
+
+            try:
+                items = os.listdir(current_dir)
+            except Exception as e:
+                color_print(t("fe_br_dir_err", err=e), 'red')
+                parent = os.path.dirname(current_dir)
+                current_dir = parent if _is_safe(parent) else real_app_dir
+                continue
+
+            items.sort(key=lambda x: (not os.path.isdir(os.path.join(current_dir, x)), x.lower()))
+
+            print(t("fe_cancel_0") if current_dir == real_app_dir else t("fe_back_0"))
+            print(t("fe_br_search_files"))
+
+            if not items:
+                color_print(t("hp_pick_empty"), 'yellow')
+            else:
+                for idx, item in enumerate(items, 1):
+                    full_path = os.path.join(current_dir, item)
+                    if os.path.isdir(full_path):
+                        sub_count = _count_items(full_path)
+                        if sub_count >= 0:
+                            color_print(f"  {idx}) [DIR] {item} ({sub_count} items)", 'blue')
+                        else:
+                            color_print(f"  {idx}) [DIR] {item}", 'blue')
+                    else:
+                        try:
+                            size = format_file_size(os.path.getsize(full_path))
+                            if _check_macho(full_path):
+                                color_print(f"  {idx}) [Mach-O] {item} ({size})", 'hotpink')
+                            elif item.lower().endswith(text_exts):
+                                color_print(f"  {idx}) [Text] {item} ({size})", 'green')
+                            elif item.lower().endswith(('.db', '.sqlite', '.sqlite3')):
+                                color_print(f"  {idx}) [Database] {item} ({size})", 'cyan')
+                            else:
+                                print(f"  {idx}) {item} ({size})")
+                        except OSError:
+                            print(f"  {idx}) {item}")
+
+            color_print("=" * 49, 'cyan')
+            if current_dir != real_app_dir:
+                print(t("fe_br_parent_dir"))
+
+            choice = ask_input(t("fe_br_select_item"), "0").strip()
+            if choice == "0":
+                if current_dir == real_app_dir:
+                    return None
+                parent = os.path.realpath(os.path.dirname(current_dir))
+                current_dir = parent if _is_safe(parent) else real_app_dir
+                continue
+            if choice == "..":
+                if current_dir != real_app_dir:
+                    parent = os.path.realpath(os.path.dirname(current_dir))
+                    current_dir = parent if _is_safe(parent) else real_app_dir
+                continue
+            if choice.lower() == "s":
+                pattern = ask_input(t("fe_br_search_prompt")).strip()
+                if pattern:
+                    search_results = _search(pattern, current_dir)
+                    search_mode = True
+                continue
+            if choice.isdigit() and 1 <= int(choice) <= len(items):
+                sel_item = items[int(choice) - 1]
+                sel_path = os.path.join(current_dir, sel_item)
+                if not _is_safe(sel_path):
+                    color_print(t("fe_br_escape_warn"), 'yellow')
+                    continue
+                if os.path.isdir(sel_path):
+                    current_dir = os.path.realpath(sel_path)
+                elif os.path.isfile(sel_path):
+                    color_print(t("hp_pick_chosen", name=os.path.basename(sel_path)), 'green')
+                    return sel_path
+                else:
+                    color_print(t("fe_invalid_choice"), 'red')
+            else:
+                color_print(t("fe_invalid_choice"), 'red')
+
     def _choose_file(self) -> Optional[str]:
         if self.selected_file and os.path.isfile(self.selected_file):
             color_print(t("hp_editing_file", name=os.path.basename(self.selected_file)), 'green')
@@ -2299,43 +2495,7 @@ class InteractiveCli:
                 return None
             return selected
         elif choice == "3":
-            color_print(t("hp_pick_scan"), 'blue')
-            all_files = []
-            for root, _, files in os.walk(self.app_dir):
-                for f in files:
-                    full_path = os.path.join(root, f)
-                    rel_path = os.path.relpath(full_path, self.app_dir)
-                    try:
-                        f_size = os.path.getsize(full_path)
-                        size_str = format_file_size(f_size)
-                        all_files.append((full_path, rel_path, size_str))
-                    except Exception:
-                        all_files.append((full_path, rel_path, "? B"))
-
-            if not all_files:
-                color_print(t("hp_pick_empty"), 'red')
-                return None
-
-            color_print(t("hp_pick_list"), 'cyan')
-            for i, (_, rel_path, size_str) in enumerate(all_files, 1):
-                color_print(f"  {i:>3}. {rel_path} ({size_str})", 'white')
-
-            print("")
-            idx = ask_input(t("hp_pick_enter"))
-            try:
-                num = int(idx)
-                if num == 0:
-                    return None
-                if 1 <= num <= len(all_files):
-                    selected = all_files[num - 1][0]
-                    color_print(t("hp_pick_chosen", name=os.path.basename(selected)), 'green')
-                    return selected
-                else:
-                    color_print(t("hp_pick_oob", max=len(all_files)), 'red')
-                    return None
-            except Exception:
-                color_print(t("invalid_input"), 'red')
-                return None
+            return self._browse_app_files()
         else:
             color_print(t("hp_bad_choice"), 'yellow')
             return None
