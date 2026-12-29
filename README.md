@@ -9,7 +9,7 @@
 [![a-Shell mini](https://img.shields.io/badge/a--Shell-mini-FF8C00?style=flat-square)](https://apps.apple.com/app/a-shell-mini/id1543537943)
 [![Platform](https://img.shields.io/badge/Platform-iOS%2FiPadOS%20%7C%20macOS%20%7C%20Linux%20%7C%20Windows-lightgrey?style=flat-square)]()
 [![No Dependencies](https://img.shields.io/badge/Зависимости-0%20(Zero--pip)-22C55E?style=flat-square)]()
-[![Version](https://img.shields.io/badge/Версия-1.2.4-blue?style=flat-square)]()
+[![Version](https://img.shields.io/badge/Версия-1.2.5-blue?style=flat-square)]()
 [![License GPLv3](https://img.shields.io/badge/License-GPLv3-red?style=flat-square)](LICENSE)
 
 **Распаковка → редактирование → менеджер субстратов (свой субстрат / ElleKit) → мульти-инъекция твиков (`.deb` / `.zst` / `.dylib`) → глубокое удаление твиков → Mach-O патчи (ASLR 32-bit / Strip / Ad-Hoc с XML+DER) → расширенные патчи → Hex-патчер (VA/Offset, ARM64-дизассемблер, C++/Swift деманглер, Recon с Swift/ObjC, XREFs, ARM64-пресеты, Python-консоль `BinaryView`, `.bndb` кэш, CFG/HTML-граф, SSA Micro-IL, Pseudo-C, ARM64-ассемблер и `.py`-плагины) → редактор баз данных SQLite → пересборка `.ipa` / `.tipa` → Wi-Fi Web Transfer**
