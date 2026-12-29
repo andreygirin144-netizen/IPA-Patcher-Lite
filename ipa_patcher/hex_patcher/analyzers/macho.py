@@ -856,7 +856,7 @@ class MachOAnalyzer:
                             if sectname == b'__objc_classlist':
                                 if sec_size > 0 and arch_offset + sec_off + sec_size <= fsize:
                                     classlist_sects.append((seg_index, sec_addr, sec_size, arch_offset + sec_off))
-                            elif sectname == b'__objc_methnames' and sec_size > 0:
+                            elif sectname in (b'__objc_methname', b'__objc_methnames') and sec_size > 0:
                                 methname_ranges.append((sec_addr, sec_addr + sec_size))
                         seg_index += 1
                     cmd_start += cmdsize
@@ -1296,6 +1296,7 @@ class MachOAnalyzer:
 
                 target_sections = {
                     b'__objc_classname': 'CLASS',
+                    b'__objc_methname': 'METH',
                     b'__objc_methnames': 'METH',
                 }
                 if include_cstring:
