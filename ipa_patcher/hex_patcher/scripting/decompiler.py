@@ -41,6 +41,14 @@ _OBJC_RET_TYPES = {
     "barStyle": "NSInteger", "compare:options:": "NSInteger", "count": "NSUInteger",
 }
 
+_FP_STRUCT_4_SETTERS = (
+    "initwithframe:", "setframe:", "setbounds:",
+    "setcontentinset:", "setscrollindicatorinsets:",
+)
+_FP_STRUCT_2_SETTERS = (
+    "setcontentsize:", "setcontentoffset:", "setcenter:",
+)
+
 
 def _norm_x(reg: str) -> str:
     r = reg.strip().upper()
@@ -229,15 +237,24 @@ class _IRStmt:
 def _lift_block_to_ir(bb, frame_size: int, hide_arc: bool = True,
                       ivar_types: Optional[Dict[str, str]] = None,
                       func_ret_types: Optional[Dict[int, str]] = None,
-                      jump_table: Optional[Tuple[str, Dict[int, List[int]], Optional[int]]] = None) -> List[_IRStmt]:
+                      jump_table: Optional[Tuple[str, Dict[int, List[int]], Optional[int]]] = None,
+                      internal_targets: Optional[Set[int]] = None) -> List[_IRStmt]:
     stmts: List[_IRStmt] = []
     const_tracker: Dict[str, int] = {}
     written_since_call: Set[str] = set()
+    pending_fp_ret: List[str] = []
+    last_call_pending: bool = False
     iv_types = ivar_types or {}
     fn_ret_types = func_ret_types or {}
+    internal_set = internal_targets or set()
 
     def _mark_w(reg: str) -> None:
-        written_since_call.add(_norm_x(reg))
+        nonlocal last_call_pending
+        nr = _norm_x(reg)
+        written_since_call.add(nr)
+        if nr in ("D0", "D1", "D2", "D3", "S0", "S1", "S2", "S3"):
+            pending_fp_ret.clear()
+            last_call_pending = False
 
     for ins in bb.insns:
         va = ins["va"]
@@ -576,6 +593,8 @@ def _lift_block_to_ir(bb, frame_size: int, hide_arc: bool = True,
 
             if hide_arc and target_name in ("_objc_release", "_objc_autorelease"):
                 written_since_call.clear()
+                pending_fp_ret.clear()
+                last_call_pending = False
                 continue
 
             x_written = [xr for xr in ("X2", "X3", "X4", "X5", "X6", "X7") if xr in written_since_call]
@@ -585,6 +604,7 @@ def _lift_block_to_ir(bb, frame_size: int, hide_arc: bool = True,
 
             is_objc = ("objc_msgSendSuper" in target_name or "objc_msgSend$" in target_name or "objc_msgSend" in target_name)
             itp = None
+            sel_static = ""
             if is_objc:
                 if "objc_msgSend$" in target_name:
                     sel_static = target_name.split("$", 1)[1]
@@ -608,6 +628,18 @@ def _lift_block_to_ir(bb, frame_size: int, hide_arc: bool = True,
                     elif fp_regs:
                         arg_kind = "fp"
                         call_uses.extend(fp_regs)
+                    elif pending_fp_ret:
+                        arg_kind = "fp"
+                        fp_regs = list(pending_fp_ret)
+                        call_uses.extend(fp_regs)
+                    elif last_call_pending and sel_static.lower() in _FP_STRUCT_4_SETTERS:
+                        arg_kind = "fp"
+                        fp_regs = ["D0", "D1", "D2", "D3"]
+                        call_uses.extend(fp_regs)
+                    elif last_call_pending and sel_static.lower() in _FP_STRUCT_2_SETTERS:
+                        arg_kind = "fp"
+                        fp_regs = ["D0", "D1"]
+                        call_uses.extend(fp_regs)
                     else:
                         arg_kind = "none"
                 elif colon_cnt >= 2:
@@ -630,6 +662,17 @@ def _lift_block_to_ir(bb, frame_size: int, hide_arc: bool = True,
             if m == "BLR" and parts:
                 call_uses.append(parts[0])
             written_since_call.clear()
+
+            pending_fp_ret.clear()
+            if itp in ("CGRect", "UIEdgeInsets"):
+                pending_fp_ret = ["D0", "D1", "D2", "D3"]
+            elif itp in ("CGSize", "CGPoint"):
+                pending_fp_ret = ["D0", "D1"]
+            elif itp == "double":
+                pending_fp_ret = ["D0"]
+            elif itp == "float":
+                pending_fp_ret = ["S0"]
+            last_call_pending = True
 
             def _format_objc_args(r, sel: str, ak: str, xw: List[str], fpl: List[str]) -> str:
                 cc = sel.count(":")
@@ -683,7 +726,13 @@ def _lift_block_to_ir(bb, frame_size: int, hide_arc: bool = True,
             ))
 
         elif m == "B":
-            if cmt:
+            try:
+                t_va = int(parts[0], 16)
+            except Exception:
+                t_va = None
+            is_internal = (t_va is not None and t_va in internal_set)
+
+            if cmt and not is_internal:
                 x_written = [xr for xr in ("X2", "X3", "X4", "X5", "X6", "X7") if xr in written_since_call]
                 fp_regs = [fr for fr in ("D0", "D1", "D2", "D3") if fr in written_since_call]
                 if not fp_regs:
@@ -692,9 +741,11 @@ def _lift_block_to_ir(bb, frame_size: int, hide_arc: bool = True,
                 is_objc = ("objc_msgSendSuper" in cmt or "objc_msgSend$" in cmt or "objc_msgSend" in cmt)
                 if is_objc:
                     if "objc_msgSend$" in cmt:
-                        colon_cnt = cmt.split("$", 1)[1].count(":")
+                        sel_tail = cmt.split("$", 1)[1]
+                        colon_cnt = sel_tail.count(":")
                         t_uses = ["X0"]
                     else:
+                        sel_tail = ""
                         colon_cnt = 1
                         t_uses = ["X0", "X1"]
                     if colon_cnt == 1:
@@ -703,6 +754,18 @@ def _lift_block_to_ir(bb, frame_size: int, hide_arc: bool = True,
                             t_uses.append("X2")
                         elif fp_regs:
                             arg_kind = "fp"
+                            t_uses.extend(fp_regs)
+                        elif pending_fp_ret:
+                            arg_kind = "fp"
+                            fp_regs = list(pending_fp_ret)
+                            t_uses.extend(fp_regs)
+                        elif last_call_pending and sel_tail.lower() in _FP_STRUCT_4_SETTERS:
+                            arg_kind = "fp"
+                            fp_regs = ["D0", "D1", "D2", "D3"]
+                            t_uses.extend(fp_regs)
+                        elif last_call_pending and sel_tail.lower() in _FP_STRUCT_2_SETTERS:
+                            arg_kind = "fp"
+                            fp_regs = ["D0", "D1"]
                             t_uses.extend(fp_regs)
                         else:
                             arg_kind = "none"
@@ -718,6 +781,8 @@ def _lift_block_to_ir(bb, frame_size: int, hide_arc: bool = True,
                     t_uses.extend(fp_regs)
 
                 written_since_call.clear()
+                pending_fp_ret.clear()
+                last_call_pending = False
 
                 def _mk_tail(r, tn=cmt, ak=arg_kind, xw=list(x_written), fpl=list(fp_regs)):
                     a0, a1 = r("X0"), r("X1")
@@ -747,10 +812,6 @@ def _lift_block_to_ir(bb, frame_size: int, hide_arc: bool = True,
                     side_effect=True, expr_fn=_mk_tail, raw_ins=ins
                 ))
             else:
-                try:
-                    t_va = int(parts[0], 16)
-                except Exception:
-                    t_va = None
                 stmts.append(_IRStmt(va, "branch", target_va=t_va, side_effect=True, raw_ins=ins))
 
         elif m == "BR" and jump_table is not None:
@@ -1044,11 +1105,13 @@ class MicroDecompiler:
         self.ivar_types = getattr(self.func.bv, "_ivar_types", {})
         self.func_ret_types = getattr(self.func.bv, "_func_ret_types", {})
         self.is_objc_method = self.func.name.startswith(("-[", "+["))
+        internal_targets = set(self.block_map.keys())
 
         self.block_ir: Dict[int, List[_IRStmt]] = {
             bb.start: _lift_block_to_ir(
                 bb, self.frame_size, hide_arc=hide_arc, ivar_types=self.ivar_types,
-                func_ret_types=self.func_ret_types, jump_table=self.jump_tables.get(bb.start)
+                func_ret_types=self.func_ret_types, jump_table=self.jump_tables.get(bb.start),
+                internal_targets=internal_targets,
             )
             for bb in self.blocks
         }
@@ -1384,8 +1447,11 @@ class MicroDecompiler:
 
     def _emit_parallel_copies(self, pairs: List[Tuple[str, str]]) -> List[str]:
         out: List[str] = []
-        dsts = {d for d, _ in pairs}
-        need_tmp = any(any(d in rhs for d in dsts) for _, rhs in pairs)
+        dsts = [d for d, _ in pairs]
+        need_tmp = any(
+            re.search(r'\b' + re.escape(d) + r'\b', rhs)
+            for _, rhs in pairs for d in dsts
+        )
         if not need_tmp or len(pairs) == 1:
             for d, rhs in pairs:
                 out.append(f"{d} = {rhs};")
