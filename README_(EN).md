@@ -9,7 +9,7 @@
 [![a-Shell mini](https://img.shields.io/badge/a--Shell-mini-FF8C00?style=flat-square)](https://apps.apple.com/app/a-shell-mini/id1543537943)
 [![Platform](https://img.shields.io/badge/Platform-iOS%2FiPadOS%20%7C%20macOS%20%7C%20Linux%20%7C%20Windows-lightgrey?style=flat-square)]()
 [![No Dependencies](https://img.shields.io/badge/Dependencies-0%20(Zero--pip)-22C55E?style=flat-square)]()
-[![Version](https://img.shields.io/badge/Version-1.2.4-blue?style=flat-square)]()
+[![Version](https://img.shields.io/badge/Version-1.2.5-blue?style=flat-square)]()
 [![License GPLv3](https://img.shields.io/badge/License-GPLv3-red?style=flat-square)](LICENSE)
 
 **Unpacking → Editing → Substrate Manager (custom substrate / ElleKit) → Multi-tweak injection (`.deb` / `.zst` / `.dylib`) → Deep tweak removal → Mach-O patches (ASLR 32-bit / Strip / Ad-Hoc with XML+DER) → Advanced patches → Hex Patcher (VA/Offset, ARM64 disassembler, C++/Swift demangler, Recon with Swift/ObjC, XREFs, ARM64 presets, `BinaryView` Python console, `.bndb` cache, CFG/HTML graph, SSA Micro-IL, Pseudo-C, ARM64 assembler & `.py` plugins) → SQLite database editor → Rebuilding `.ipa` / `.tipa` → Wi-Fi Web Transfer**
