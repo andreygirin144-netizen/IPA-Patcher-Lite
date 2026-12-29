@@ -10,6 +10,33 @@ _CONDS = (
 
 _SHIFTS = ("LSL", "LSR", "ASR", "ROR")
 _EXTENDS = ("UXTB", "UXTH", "UXTW", "UXTX", "SXTB", "SXTH", "SXTW", "SXTX")
+_FP_2SRC_OPS = {
+    0x0: "FMUL", 0x1: "FDIV", 0x2: "FADD", 0x3: "FSUB",
+    0x4: "FMAX", 0x5: "FMIN", 0x6: "FMAXNM", 0x7: "FMINNM",
+    0x8: "FNMUL",
+}
+_FP_1SRC_OPS = {
+    0x01: "FABS", 0x02: "FNEG", 0x03: "FSQRT",
+    0x08: "FRINTN", 0x09: "FRINTP", 0x0A: "FRINTM", 0x0B: "FRINTZ",
+    0x0C: "FRINTA", 0x0E: "FRINTX", 0x0F: "FRINTI",
+}
+_FP_INT_CONV_OPS = {
+    (0, 0): ("FCVTNS", False), (0, 1): ("FCVTNU", False),
+    (0, 2): ("SCVTF", True),   (0, 3): ("UCVTF", True),
+    (0, 4): ("FCVTAS", False), (0, 5): ("FCVTAU", False),
+    (1, 0): ("FCVTPS", False), (1, 1): ("FCVTPU", False),
+    (2, 0): ("FCVTMS", False), (2, 1): ("FCVTMU", False),
+    (3, 0): ("FCVTZS", False), (3, 1): ("FCVTZU", False),
+}
+_PAC_1SRC_2OP = (
+    "PACIA", "PACIB", "PACDA", "PACDB",
+    "AUTIA", "AUTIB", "AUTDA", "AUTDB",
+)
+_PAC_1SRC_1OP = (
+    "PACIZA", "PACIZB", "PACDZA", "PACDZB",
+    "AUTIZA", "AUTIZB", "AUTDZA", "AUTDZB",
+    "XPACI", "XPACD",
+)
 
 
 def _sign_extend(val: int, bits: int) -> int:
@@ -101,6 +128,20 @@ class Arm64Disassembler:
             return "AUTIASP", "", ""
         if (insn & 0xFFFFFF3F) == 0xD503241F:
             return "BTI", "", ""
+        if (insn & 0xFFFFF0FF) == 0xD503309F:
+            return "DSB", f"#0x{(insn >> 8) & 0xF:X}", ""
+        if (insn & 0xFFFFF0FF) == 0xD50330BF:
+            return "DMB", f"#0x{(insn >> 8) & 0xF:X}", ""
+        if (insn & 0xFFFFF0FF) == 0xD50330DF:
+            return "ISB", "", ""
+        if (insn & 0xFFFFFFE0) == 0xD53BD060:
+            rd = insn & 0x1F
+            pages.pop(rd, None)
+            return "MRS", f"{_reg(rd, True)}, TPIDRRO_EL0", ""
+        if (insn & 0xFFFFFFE0) == 0xD53BD040:
+            rd = insn & 0x1F
+            pages.pop(rd, None)
+            return "MRS", f"{_reg(rd, True)}, TPIDR_EL0", ""
         if insn == 0xD65F0FFF:
             pages.clear()
             return "RETAB", "", ""
@@ -119,6 +160,38 @@ class Arm64Disassembler:
             rn = (insn >> 5) & 0x1F
             _clear_caller_saved_pages(pages)
             return "BLR", _reg(rn, True), ""
+        if (insn & 0xFFFFFBFF) == 0xD61F081F:
+            rn = (insn >> 5) & 0x1F
+            mnem = "BRABZ" if ((insn >> 10) & 1) else "BRAAZ"
+            pages.clear()
+            return mnem, _reg(rn, True), ""
+        if (insn & 0xFFFFFBFF) == 0xD63F081F:
+            rn = (insn >> 5) & 0x1F
+            mnem = "BLRABZ" if ((insn >> 10) & 1) else "BLRAAZ"
+            _clear_caller_saved_pages(pages)
+            return mnem, _reg(rn, True), ""
+        if (insn & 0xFFFFF800) == 0xD71F0800:
+            rn = (insn >> 5) & 0x1F
+            rm = insn & 0x1F
+            mnem = "BRAB" if ((insn >> 10) & 1) else "BRAA"
+            pages.clear()
+            return mnem, f"{_reg(rn, True)}, {_reg(rm, True, zr=False)}", ""
+        if (insn & 0xFFFFF800) == 0xD73F0800:
+            rn = (insn >> 5) & 0x1F
+            rm = insn & 0x1F
+            mnem = "BLRAB" if ((insn >> 10) & 1) else "BLRAA"
+            _clear_caller_saved_pages(pages)
+            return mnem, f"{_reg(rn, True)}, {_reg(rm, True, zr=False)}", ""
+        if (insn & 0xFFFF0000) == 0xDAC10000:
+            opc = (insn >> 10) & 0x3F
+            rn = (insn >> 5) & 0x1F
+            rd = insn & 0x1F
+            if opc < 8:
+                pages.pop(rd, None)
+                return _PAC_1SRC_2OP[opc], f"{_reg(rd, True)}, {_reg(rn, True, zr=False)}", ""
+            if 8 <= opc <= 17 and rn == 31:
+                pages.pop(rd, None)
+                return _PAC_1SRC_1OP[opc - 8], _reg(rd, True), ""
         if (insn & 0xFFE0001F) == 0xD4200000:
             imm16 = (insn >> 5) & 0xFFFF
             return "BRK", f"#0x{imm16:X}", ""
@@ -268,6 +341,20 @@ class Arm64Disassembler:
                         return "BFI", f"{_reg(rd, sf)}, {_reg(rn, sf)}, #{lsb}, #{w_bits}", ""
                     return "BFXIL", f"{_reg(rd, sf)}, {_reg(rn, sf)}, #{immr}, #{imms - immr + 1}", ""
 
+        if (insn & 0x7FA00000) == 0x13800000:
+            sf = bool((insn >> 31) & 1)
+            n_bit = (insn >> 22) & 1
+            rm = (insn >> 16) & 0x1F
+            imms = (insn >> 10) & 0x3F
+            rn = (insn >> 5) & 0x1F
+            rd = insn & 0x1F
+            width = 64 if sf else 32
+            if n_bit == (1 if sf else 0) and imms < width:
+                pages.pop(rd, None)
+                if rn == rm:
+                    return "ROR", f"{_reg(rd, sf)}, {_reg(rn, sf)}, #{imms}", ""
+                return "EXTR", f"{_reg(rd, sf)}, {_reg(rn, sf)}, {_reg(rm, sf)}, #{imms}", ""
+
         if (insn & 0x1F000000) == 0x11000000:
             sf = bool((insn >> 31) & 1)
             op = (insn >> 30) & 1
@@ -364,6 +451,25 @@ class Arm64Disassembler:
                 mnem = ("SUBS" if s_flag else "SUB") if op else ("ADDS" if s_flag else "ADD")
                 return mnem, f"{_reg(rd, sf, zr=(s_flag == 1))}, {_reg(rn, sf, zr=False)}, {_reg(rm, rm_64)}{ext_part}", ""
 
+        if (insn & 0x7FFF0000) == 0x5AC00000:
+            sf = bool((insn >> 31) & 1)
+            opc = (insn >> 10) & 0x3F
+            rn = (insn >> 5) & 0x1F
+            rd = insn & 0x1F
+            bit_ops = {
+                0: "RBIT",
+                1: "REV16",
+                2: "REV32" if sf else "REV",
+                4: "CLZ",
+                5: "CLS",
+            }
+            if sf and opc == 3:
+                pages.pop(rd, None)
+                return "REV", f"{_reg(rd, True)}, {_reg(rn, True)}", ""
+            if opc in bit_ops:
+                pages.pop(rd, None)
+                return bit_ops[opc], f"{_reg(rd, sf)}, {_reg(rn, sf)}", ""
+
         if (insn & 0x7FE0F800) == 0x1AC00800:
             sf = bool((insn >> 31) & 1)
             rm = (insn >> 16) & 0x1F
@@ -374,19 +480,54 @@ class Arm64Disassembler:
             mnem = "SDIV" if is_signed else "UDIV"
             return mnem, f"{_reg(rd, sf)}, {_reg(rn, sf)}, {_reg(rm, sf)}", ""
 
-        if (insn & 0x7FE00000) == 0x1B000000:
+        if (insn & 0x7FE0F000) == 0x1AC02000:
             sf = bool((insn >> 31) & 1)
+            rm = (insn >> 16) & 0x1F
+            shift_op = (insn >> 10) & 0x3
+            rn = (insn >> 5) & 0x1F
+            rd = insn & 0x1F
+            pages.pop(rd, None)
+            return _SHIFTS[shift_op], f"{_reg(rd, sf)}, {_reg(rn, sf)}, {_reg(rm, sf)}", ""
+
+        if (insn & 0x7F000000) == 0x1B000000:
+            sf = bool((insn >> 31) & 1)
+            op31 = (insn >> 21) & 0x7
             rm = (insn >> 16) & 0x1F
             o0 = (insn >> 15) & 1
             ra = (insn >> 10) & 0x1F
             rn = (insn >> 5) & 0x1F
             rd = insn & 0x1F
-            pages.pop(rd, None)
-            if ra == 31:
-                mnem = "MNEG" if o0 else "MUL"
-                return mnem, f"{_reg(rd, sf)}, {_reg(rn, sf)}, {_reg(rm, sf)}", ""
-            mnem = "MSUB" if o0 else "MADD"
-            return mnem, f"{_reg(rd, sf)}, {_reg(rn, sf)}, {_reg(rm, sf)}, {_reg(ra, sf)}", ""
+            if op31 == 0:
+                pages.pop(rd, None)
+                if ra == 31:
+                    mnem = "MNEG" if o0 else "MUL"
+                    return mnem, f"{_reg(rd, sf)}, {_reg(rn, sf)}, {_reg(rm, sf)}", ""
+                mnem = "MSUB" if o0 else "MADD"
+                return mnem, f"{_reg(rd, sf)}, {_reg(rn, sf)}, {_reg(rm, sf)}, {_reg(ra, sf)}", ""
+            if sf and op31 in (1, 5):
+                pages.pop(rd, None)
+                is_u = (op31 == 5)
+                if ra == 31:
+                    mnem = ("UMNEGL" if o0 else "UMULL") if is_u else ("SMNEGL" if o0 else "SMULL")
+                    return mnem, f"{_reg(rd, True)}, {_reg(rn, False)}, {_reg(rm, False)}", ""
+                mnem = ("UMSUBL" if o0 else "UMADDL") if is_u else ("SMSUBL" if o0 else "SMADDL")
+                return mnem, f"{_reg(rd, True)}, {_reg(rn, False)}, {_reg(rm, False)}, {_reg(ra, True)}", ""
+            if sf and op31 in (2, 6) and o0 == 0 and ra == 31:
+                pages.pop(rd, None)
+                mnem = "UMULH" if op31 == 6 else "SMULH"
+                return mnem, f"{_reg(rd, True)}, {_reg(rn, True)}, {_reg(rm, True)}", ""
+
+        if (insn & 0x3FE00410) == 0x3A400000:
+            sf = bool((insn >> 31) & 1)
+            op = (insn >> 30) & 1
+            rm_or_imm = (insn >> 16) & 0x1F
+            cond = (insn >> 12) & 0xF
+            is_imm = (insn >> 11) & 1
+            rn = (insn >> 5) & 0x1F
+            nzcv = insn & 0xF
+            mnem = "CCMP" if op else "CCMN"
+            op2 = f"#0x{rm_or_imm:X}" if is_imm else _reg(rm_or_imm, sf)
+            return mnem, f"{_reg(rn, sf)}, {op2}, #0x{nzcv:X}, {_CONDS[cond]}", ""
 
         if (insn & 0x3FE00000) == 0x1A800000:
             sf = bool((insn >> 31) & 1)
@@ -418,6 +559,21 @@ class Arm64Disassembler:
                 pages.pop(rd, None)
                 return "FMOV", f"{_reg(rd, sf)}, {_vreg(rn, v_sz)}", ""
 
+        if (insn & 0x7F20FC00) == 0x1E200000:
+            sf = bool((insn >> 31) & 1)
+            ftype = (insn >> 22) & 0x3
+            rmode = (insn >> 19) & 0x3
+            opcode = (insn >> 16) & 0x7
+            rn = (insn >> 5) & 0x1F
+            rd = insn & 0x1F
+            if ftype in (0, 1, 3) and (rmode, opcode) in _FP_INT_CONV_OPS:
+                v_sz = {0: 2, 1: 3, 3: 1}[ftype]
+                mnem, int_to_fp = _FP_INT_CONV_OPS[(rmode, opcode)]
+                if int_to_fp:
+                    return mnem, f"{_vreg(rd, v_sz)}, {_reg(rn, sf)}", ""
+                pages.pop(rd, None)
+                return mnem, f"{_reg(rd, sf)}, {_vreg(rn, v_sz)}", ""
+
         if (insn & 0xFF3FFC00) == 0x1E204000:
             ftype = (insn >> 22) & 0x3
             rn = (insn >> 5) & 0x1F
@@ -425,6 +581,20 @@ class Arm64Disassembler:
             if ftype in (0, 1, 3):
                 v_sz = {0: 2, 1: 3, 3: 1}[ftype]
                 return "FMOV", f"{_vreg(rd, v_sz)}, {_vreg(rn, v_sz)}", ""
+
+        if (insn & 0xFF207C00) == 0x1E204000:
+            ftype = (insn >> 22) & 0x3
+            opc = (insn >> 15) & 0x3F
+            rn = (insn >> 5) & 0x1F
+            rd = insn & 0x1F
+            if ftype in (0, 1, 3):
+                v_map = {0: 2, 1: 3, 3: 1}
+                v_sz = v_map[ftype]
+                if opc in (4, 5, 7) and (opc & 0x3) != ftype:
+                    dst_sz = v_map[opc & 0x3]
+                    return "FCVT", f"{_vreg(rd, dst_sz)}, {_vreg(rn, v_sz)}", ""
+                if opc in _FP_1SRC_OPS:
+                    return _FP_1SRC_OPS[opc], f"{_vreg(rd, v_sz)}, {_vreg(rn, v_sz)}", ""
 
         if (insn & 0xFF201FE0) == 0x1E201000:
             ftype = (insn >> 22) & 0x3
@@ -443,36 +613,75 @@ class Arm64Disassembler:
             rm = (insn >> 16) & 0x1F
             rn = (insn >> 5) & 0x1F
             op_zero = (insn >> 3) & 1
-            if ftype in (0, 1):
-                v_sz = 2 if ftype == 0 else 3
+            if ftype in (0, 1, 3):
+                v_sz = {0: 2, 1: 3, 3: 1}[ftype]
                 rhs = "#0.0" if op_zero else _vreg(rm, v_sz)
                 return "FCMP", f"{_vreg(rn, v_sz)}, {rhs}", ""
+
+        if (insn & 0xFF200C00) == 0x1E200800:
+            ftype = (insn >> 22) & 0x3
+            rm = (insn >> 16) & 0x1F
+            opc = (insn >> 12) & 0xF
+            rn = (insn >> 5) & 0x1F
+            rd = insn & 0x1F
+            if ftype in (0, 1, 3) and opc in _FP_2SRC_OPS:
+                v_sz = {0: 2, 1: 3, 3: 1}[ftype]
+                return _FP_2SRC_OPS[opc], f"{_vreg(rd, v_sz)}, {_vreg(rn, v_sz)}, {_vreg(rm, v_sz)}", ""
+
+        if (insn & 0xFF200C00) == 0x1E200C00:
+            ftype = (insn >> 22) & 0x3
+            rm = (insn >> 16) & 0x1F
+            cond = (insn >> 12) & 0xF
+            rn = (insn >> 5) & 0x1F
+            rd = insn & 0x1F
+            if ftype in (0, 1, 3):
+                v_sz = {0: 2, 1: 3, 3: 1}[ftype]
+                return "FCSEL", f"{_vreg(rd, v_sz)}, {_vreg(rn, v_sz)}, {_vreg(rm, v_sz)}, {_CONDS[cond]}", ""
+
+        if (insn & 0xFF000000) == 0x1F000000:
+            ftype = (insn >> 22) & 0x3
+            o1 = (insn >> 21) & 1
+            rm = (insn >> 16) & 0x1F
+            o0 = (insn >> 15) & 1
+            ra = (insn >> 10) & 0x1F
+            rn = (insn >> 5) & 0x1F
+            rd = insn & 0x1F
+            if ftype in (0, 1, 3):
+                v_sz = {0: 2, 1: 3, 3: 1}[ftype]
+                mnem = ("FNMSUB" if o0 else "FNMADD") if o1 else ("FMSUB" if o0 else "FMADD")
+                return mnem, f"{_vreg(rd, v_sz)}, {_vreg(rn, v_sz)}, {_vreg(rm, v_sz)}, {_vreg(ra, v_sz)}", ""
 
         if (insn & 0x3C000000) == 0x28000000:
             opc = (insn >> 30) & 0x3
             mode = (insn >> 23) & 0x7
             l_flag = (insn >> 22) & 1
-            if opc in (0, 1, 2) and mode in (1, 2, 3):
-                is_64 = (opc == 2)
-                scale = 8 if opc in (1, 2) else 4
-                imm7 = _sign_extend((insn >> 15) & 0x7F, 7) * scale
-                rt2 = (insn >> 10) & 0x1F
-                rn = (insn >> 5) & 0x1F
-                rt = insn & 0x1F
-                if l_flag:
-                    pages.pop(rt, None)
-                    pages.pop(rt2, None)
-                if mode in (1, 3):
-                    pages.pop(rn, None)
-                mnem = "LDPSW" if (l_flag and opc == 1) else ("LDP" if l_flag else "STP")
-                reg_64 = True if (opc == 1) else is_64
-                return mnem, f"{_reg(rt, reg_64)}, {_reg(rt2, reg_64)}, {_format_mem_pair(rn, imm7, mode)}", ""
+            if opc in (0, 1, 2) and mode in (0, 1, 2, 3):
+                if mode == 0 and opc == 1:
+                    pass
+                else:
+                    is_64 = (opc == 2)
+                    scale = 8 if opc in (1, 2) else 4
+                    imm7 = _sign_extend((insn >> 15) & 0x7F, 7) * scale
+                    rt2 = (insn >> 10) & 0x1F
+                    rn = (insn >> 5) & 0x1F
+                    rt = insn & 0x1F
+                    if l_flag:
+                        pages.pop(rt, None)
+                        pages.pop(rt2, None)
+                    if mode in (1, 3):
+                        pages.pop(rn, None)
+                    if mode == 0:
+                        mnem = "LDNP" if l_flag else "STNP"
+                    else:
+                        mnem = "LDPSW" if (l_flag and opc == 1) else ("LDP" if l_flag else "STP")
+                    reg_64 = True if (opc == 1) else is_64
+                    return mnem, f"{_reg(rt, reg_64)}, {_reg(rt2, reg_64)}, {_format_mem_pair(rn, imm7, mode)}", ""
 
         if (insn & 0x3C000000) == 0x2C000000:
             opc = (insn >> 30) & 0x3
             mode = (insn >> 23) & 0x7
             l_flag = (insn >> 22) & 1
-            if opc in (0, 1, 2) and mode in (1, 2, 3):
+            if opc in (0, 1, 2) and mode in (0, 1, 2, 3):
                 v_sz = opc + 2
                 scale = 4 << opc
                 imm7 = _sign_extend((insn >> 15) & 0x7F, 7) * scale
@@ -481,7 +690,10 @@ class Arm64Disassembler:
                 rt = insn & 0x1F
                 if mode in (1, 3):
                     pages.pop(rn, None)
-                mnem = "LDP" if l_flag else "STP"
+                if mode == 0:
+                    mnem = "LDNP" if l_flag else "STNP"
+                else:
+                    mnem = "LDP" if l_flag else "STP"
                 return mnem, f"{_vreg(rt, v_sz)}, {_vreg(rt2, v_sz)}, {_format_mem_pair(rn, imm7, mode)}", ""
 
         if (insn & 0x3F000000) == 0x39000000:
@@ -572,8 +784,9 @@ class Arm64Disassembler:
                         idx_s = f"{_reg(rm, rm_64)}, {ext_name} #{shift}" if shift else f"{_reg(rm, rm_64)}, {ext_name}"
                     return mnem, f"{_vreg(rt, v_sz)}, [{_reg(rn, True, zr=False)}, {idx_s}]", ""
 
-        if (insn & 0x3F200000) == 0x38000000:
+        if (insn & 0x3B200000) == 0x38000000:
             size = (insn >> 30) & 0x3
+            is_fp = bool((insn >> 26) & 1)
             opc = (insn >> 22) & 0x3
             op2 = (insn >> 10) & 0x3
             simm9 = _sign_extend((insn >> 12) & 0x1FF, 9)
@@ -581,37 +794,46 @@ class Arm64Disassembler:
             rt = insn & 0x1F
             if op2 in (0, 1, 3):
                 unscaled = (op2 == 0)
-                table = {
-                    (0, 0): ("STURB" if unscaled else "STRB", False),
-                    (0, 1): ("LDURB" if unscaled else "LDRB", False),
-                    (0, 2): ("LDURSB" if unscaled else "LDRSB", True),
-                    (0, 3): ("LDURSB" if unscaled else "LDRSB", False),
-                    (1, 0): ("STURH" if unscaled else "STRH", False),
-                    (1, 1): ("LDURH" if unscaled else "LDRH", False),
-                    (1, 2): ("LDURSH" if unscaled else "LDRSH", True),
-                    (1, 3): ("LDURSH" if unscaled else "LDRSH", False),
-                    (2, 0): ("STUR" if unscaled else "STR", False),
-                    (2, 1): ("LDUR" if unscaled else "LDR", False),
-                    (2, 2): ("LDURSW" if unscaled else "LDRSW", True),
-                    (3, 0): ("STUR" if unscaled else "STR", True),
-                    (3, 1): ("LDUR" if unscaled else "LDR", True),
-                }
-                if (size, opc) in table:
-                    mnem, is_64 = table[(size, opc)]
-                    if opc != 0:
-                        pages.pop(rt, None)
+                base = _reg(rn, True, zr=False)
+                if op2 == 1:
+                    mem = f"[{base}], #{_fmt_simm(simm9)}"
+                elif op2 == 3:
+                    mem = f"[{base}, #{_fmt_simm(simm9)}]!"
+                elif simm9 == 0:
+                    mem = f"[{base}]"
+                else:
+                    mem = f"[{base}, #{_fmt_simm(simm9)}]"
+
+                if not is_fp:
+                    table = {
+                        (0, 0): ("STURB" if unscaled else "STRB", False),
+                        (0, 1): ("LDURB" if unscaled else "LDRB", False),
+                        (0, 2): ("LDURSB" if unscaled else "LDRSB", True),
+                        (0, 3): ("LDURSB" if unscaled else "LDRSB", False),
+                        (1, 0): ("STURH" if unscaled else "STRH", False),
+                        (1, 1): ("LDURH" if unscaled else "LDRH", False),
+                        (1, 2): ("LDURSH" if unscaled else "LDRSH", True),
+                        (1, 3): ("LDURSH" if unscaled else "LDRSH", False),
+                        (2, 0): ("STUR" if unscaled else "STR", False),
+                        (2, 1): ("LDUR" if unscaled else "LDR", False),
+                        (2, 2): ("LDURSW" if unscaled else "LDRSW", True),
+                        (3, 0): ("STUR" if unscaled else "STR", True),
+                        (3, 1): ("LDUR" if unscaled else "LDR", True),
+                    }
+                    if (size, opc) in table:
+                        mnem, is_64 = table[(size, opc)]
+                        if opc != 0:
+                            pages.pop(rt, None)
+                        if op2 in (1, 3):
+                            pages.pop(rn, None)
+                        return mnem, f"{_reg(rt, is_64)}, {mem}", ""
+                elif opc in (0, 1) or (size == 0 and opc in (2, 3)):
+                    v_sz = 4 if (opc >= 2 and size == 0) else size
+                    is_load = (opc & 1) == 1
+                    mnem = ("LDUR" if unscaled else "LDR") if is_load else ("STUR" if unscaled else "STR")
                     if op2 in (1, 3):
                         pages.pop(rn, None)
-                    base = _reg(rn, True, zr=False)
-                    if op2 == 1:
-                        mem = f"[{base}], #{_fmt_simm(simm9)}"
-                    elif op2 == 3:
-                        mem = f"[{base}, #{_fmt_simm(simm9)}]!"
-                    elif simm9 == 0:
-                        mem = f"[{base}]"
-                    else:
-                        mem = f"[{base}, #{_fmt_simm(simm9)}]"
-                    return mnem, f"{_reg(rt, is_64)}, {mem}", ""
+                    return mnem, f"{_vreg(rt, v_sz)}, {mem}", ""
 
         if (insn & 0x3F000000) == 0x18000000:
             opc = (insn >> 30) & 0x3
