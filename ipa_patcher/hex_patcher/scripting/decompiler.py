@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import html
+import json
 import math
 import os
 import re
@@ -1518,14 +1519,21 @@ class MicroDecompiler:
             elif len(bb.succs) == 1:
                 print(f"    goto 0x{bb.succs[0]:X}")
 
-    def print_pseudo(self, structured: bool = True) -> None:
-        color_print(f"\n// Pseudo-C (SSA {'Structured' if structured else 'Linear'}): {self.func.name} @ 0x{self.func.start:X}", "cyan")
+    def get_pseudo_lines(self, structured: bool = True) -> List[Tuple[str, Optional[str]]]:
+        out: List[Tuple[str, Optional[str]]] = []
+
+        def emit_line(text: str, indent: int, color: Optional[str] = None):
+            pad = "    " * indent
+            out.append((f"{pad}{text}", color))
+
+        mode_name = "Structured" if structured else "Linear"
+        out.append((f"// Pseudo-C (SSA {mode_name}): {self.func.name} @ 0x{self.func.start:X}", "cyan"))
         ret_t = self.inferred_ret_type or ("id" if self.is_objc_method else "uint64_t")
         if self.is_objc_method:
             sig = f"{ret_t} {self.func.name}(id self, SEL _cmd, uint64_t arg1, uint64_t arg2)"
         else:
             sig = f"{ret_t} {self.func.name}(uint64_t arg0, uint64_t arg1, uint64_t arg2, uint64_t arg3)"
-        print(f"{sig} {{")
+        out.append((f"{sig} {{", None))
 
         if self.local_decls:
             by_type: Dict[str, List[str]] = {}
@@ -1533,36 +1541,8 @@ class MicroDecompiler:
                 by_type.setdefault(tp, []).append(vn)
             for tp, vns in by_type.items():
                 sep = "" if tp.endswith("*") else " "
-                print(f"    {tp}{sep}{', '.join(vns)};")
-            print("")
-
-        if not structured or not self.rpo:
-            for bb in self.blocks:
-                if bb.start not in self.rendered:
-                    continue
-                if bb.start != self.func.start:
-                    color_print(f"\nloc_{bb.start:X}:", "yellow")
-                self._print_block_lines(bb.start, 1)
-                _, bcond = self.rendered[bb.start]
-                if bcond is not None and len(bb.succs) == 2:
-                    print(f"    if ({bcond}) goto loc_{bb.succs[0]:X};")
-                    print(f"    goto loc_{bb.succs[1]:X};")
-            print("}")
-            return
-
-        emitted: Set[int] = set()
-        active_loops: Set[int] = set()
-
-        def emit_line(text: str, indent: int, color: Optional[str] = None):
-            pad = "    " * indent
-            if color:
-                color_print(f"{pad}{text}", color)
-            else:
-                print(f"{pad}{text}")
-
-        def emit_edge_copies(u: int, v: int, indent: int):
-            for cl in self.edge_copies.get((u, v), ()):
-                emit_line(cl, indent)
+                out.append((f"    {tp}{sep}{', '.join(vns)};", None))
+            out.append(("", None))
 
         def emit_block_body(va: int, indent: int):
             lines, _ = self.rendered[va]
@@ -1571,8 +1551,32 @@ class MicroDecompiler:
                     emit_line(ln, indent, "green")
                 elif ln.startswith("return "):
                     emit_line(ln, indent, "magenta")
+                elif ln.startswith("/*"):
+                    emit_line(ln, indent, "muted")
                 else:
                     emit_line(ln, indent)
+
+        if not structured or not self.rpo:
+            for bb in self.blocks:
+                if bb.start not in self.rendered:
+                    continue
+                if bb.start != self.func.start:
+                    out.append(("", None))
+                    out.append((f"loc_{bb.start:X}:", "yellow"))
+                emit_block_body(bb.start, 1)
+                _, bcond = self.rendered[bb.start]
+                if bcond is not None and len(bb.succs) == 2:
+                    emit_line(f"if ({bcond}) goto loc_{bb.succs[0]:X};", 1)
+                    emit_line(f"goto loc_{bb.succs[1]:X};", 1)
+            out.append(("}", None))
+            return out
+
+        emitted: Set[int] = set()
+        active_loops: Set[int] = set()
+
+        def emit_edge_copies(u: int, v: int, indent: int):
+            for cl in self.edge_copies.get((u, v), ()):
+                emit_line(cl, indent)
 
         def structure_region(va: Optional[int], stop_set: Set[int], loop_hdr: Optional[int],
                              loop_exit: Optional[int], indent: int):
@@ -1739,24 +1743,26 @@ class MicroDecompiler:
 
         for bb in self.blocks:
             if bb.start in self.rendered and bb.start not in emitted:
-                color_print(f"\nloc_{bb.start:X}:", "yellow")
+                out.append(("", None))
+                out.append((f"loc_{bb.start:X}:", "yellow"))
                 structure_region(bb.start, set(), None, None, 1)
 
-        print("}")
+        out.append(("}", None))
+        return out
 
-    def _print_block_lines(self, va: int, indent: int):
-        pad = "    " * indent
-        lines, _ = self.rendered[va]
-        for ln in lines:
-            if " = [" in ln or ln.startswith("["):
-                color_print(f"{pad}{ln}", "green")
-            elif ln.startswith("return "):
-                color_print(f"{pad}{ln}", "magenta")
+    def print_pseudo(self, structured: bool = True) -> None:
+        lines = self.get_pseudo_lines(structured=structured)
+        print("")
+        for text, color in lines:
+            if color == "muted":
+                color_print(text, "white")
+            elif color:
+                color_print(text, color)
             else:
-                print(f"{pad}{ln}")
+                print(text)
 
 
-def render_cfg_html(func, out_path: Optional[str] = None) -> str:
+def render_cfg_html(func, out_path: Optional[str] = None, structured: bool = True, hide_arc: bool = True) -> str:
     func._build_cfg()
     blocks = func.blocks
     bmap = func._block_map
@@ -1875,11 +1881,12 @@ def render_cfg_html(func, out_path: Optional[str] = None) -> str:
         if u not in pos_x:
             continue
         x, y, w, h = pos_x[u], pos_y[u], box_w[u], box_h[u]
+        blk_va = f"0x{u:X}"
         lines_svg = []
         ty = y + 50
         for addr, mnem, ops, cmt in box_lines[u]:
             lines_svg.append(
-                f'<text x="{x + 12}" y="{ty}" font-family="Menlo,monospace" font-size="12">'
+                f'<text class="insn" data-va="{addr}" x="{x + 12}" y="{ty}" font-family="Menlo,monospace" font-size="12">'
                 f'<tspan fill="#8e8e93">{html.escape(addr)} </tspan>'
                 f'<tspan fill="#64d2ff" font-weight="bold">{html.escape(mnem)} </tspan>'
                 f'<tspan fill="#f2f2f7">{html.escape(ops)}</tspan>'
@@ -1892,10 +1899,34 @@ def render_cfg_html(func, out_path: Optional[str] = None) -> str:
             f'<g class="bb">'
             f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="8" fill="#1c1c1e" stroke="#3a3a3c" stroke-width="1.5"/>'
             f'<rect x="{x}" y="{y}" width="{w}" height="28" rx="8" fill="#2c2c2e"/>'
-            f'<text x="{x + 12}" y="{y + 19}" font-family="Menlo,monospace" font-size="12" font-weight="bold" fill="#ffd60a">loc_0x{u:X}</text>'
+            f'<text class="insn" data-va="{blk_va}" x="{x + 12}" y="{y + 19}" font-family="Menlo,monospace" font-size="12" font-weight="bold" fill="#ffd60a">loc_{blk_va}</text>'
             + "".join(lines_svg) +
             f'</g>'
         )
+
+    try:
+        pseudo_lines = MicroDecompiler(func, hide_arc=hide_arc).get_pseudo_lines(structured=structured)
+    except Exception as e:
+        pseudo_lines = [(f"// Pseudo-C error: {e}", "magenta")]
+
+    color_cls_map = {
+        "cyan": "c-cyan",
+        "yellow": "c-yellow",
+        "green": "c-green",
+        "magenta": "c-mag",
+        "muted": "c-muted",
+    }
+    pseudo_rows_html = []
+    pseudo_plain_lines = []
+    for ln_idx, (ln_text, ln_color) in enumerate(pseudo_lines, 1):
+        pseudo_plain_lines.append(ln_text)
+        cls = color_cls_map.get(ln_color, "c-def")
+        esc = html.escape(ln_text) if ln_text else " "
+        pseudo_rows_html.append(
+            f'<div class="cl"><span class="ln">{ln_idx}</span><span class="{cls}">{esc}</span></div>'
+        )
+    pseudo_html = "".join(pseudo_rows_html)
+    pseudo_plain_json = json.dumps("\n".join(pseudo_plain_lines), ensure_ascii=False).replace("</", "<\\/")
 
     title_esc = html.escape(func.name)
     html_doc = f"""<!DOCTYPE html>
@@ -1908,23 +1939,57 @@ def render_cfg_html(func, out_path: Optional[str] = None) -> str:
   body {{ margin:0; background:#000; color:#fff; font-family:-apple-system,monospace; overflow:hidden; }}
   #bar {{ position:fixed; top:0; left:0; right:0; height:44px; background:rgba(28,28,30,0.95);
           border-bottom:1px solid #3a3a3c; display:flex; align-items:center; padding:0 10px;
-          font-size:12px; z-index:10; justify-content:space-between; gap:8px; }}
-  #title {{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }}
+          font-size:12px; z-index:20; justify-content:space-between; gap:8px; }}
+  #title {{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1; }}
   #controls {{ display:flex; align-items:center; gap:5px; flex-shrink:0; }}
-  .zbtn {{ background:#3a3a3c; color:#fff; border:none; border-radius:6px; padding:4px 9px; font-size:12px; font-weight:600; }}
-  .badge {{ background:#0a84ff; padding:4px 8px; border-radius:6px; font-size:11px; }}
-  #wrap {{ position:fixed; top:44px; left:0; right:0; bottom:0; overflow:auto; -webkit-overflow-scrolling:touch; }}
+  .tabs {{ display:inline-flex; background:#2c2c2e; border-radius:7px; padding:2px; gap:2px; }}
+  .tbtn {{ background:transparent; color:#aeaeb2; border:none; border-radius:5px; padding:4px 9px; font-size:11px; font-weight:700; cursor:pointer; }}
+  .tbtn.active {{ background:#0a84ff; color:#fff; }}
+  .zbtn {{ background:#3a3a3c; color:#fff; border:none; border-radius:6px; padding:4px 8px; font-size:12px; font-weight:600; cursor:pointer; }}
+  .badge {{ background:#0a84ff; padding:4px 7px; border-radius:6px; font-size:11px; font-weight:700; }}
+  #graphCtrls, #pseudoCtrls {{ display:flex; align-items:center; gap:5px; }}
+  #pseudoCtrls {{ display:none; }}
+  #wrap {{ position:fixed; top:44px; left:0; right:0; bottom:0; overflow:auto; -webkit-overflow-scrolling:touch; cursor:grab; }}
+  #wrap.dragging {{ cursor:grabbing; user-select:none; -webkit-user-select:none; }}
+  svg text.insn {{ cursor:pointer; }}
+  svg text.insn:hover {{ opacity:0.8; }}
+  #pseudoView {{ display:none; position:fixed; top:44px; left:0; right:0; bottom:0; overflow:auto; -webkit-overflow-scrolling:touch;
+                 background:#0d0d0f; padding:12px 0 28px; box-sizing:border-box; }}
+  .code-wrap {{ font-family:Menlo,ui-monospace,monospace; font-size:12px; line-height:1.55; min-width:max-content; }}
+  .cl {{ display:flex; padding:0 14px 0 0; white-space:pre; }}
+  .cl:hover {{ background:rgba(255,255,255,0.04); }}
+  .ln {{ display:inline-block; min-width:38px; text-align:right; padding-right:12px; margin-right:10px;
+         color:#5a5a60; border-right:1px solid #242428; user-select:none; -webkit-user-select:none; }}
+  .c-def {{ color:#f2f2f7; }}
+  .c-cyan {{ color:#64d2ff; font-weight:600; }}
+  .c-yellow {{ color:#ffd60a; font-weight:600; }}
+  .c-green {{ color:#30d158; }}
+  .c-mag {{ color:#ff6482; font-weight:600; }}
+  .c-muted {{ color:#8e8e93; font-style:italic; }}
+  #toast {{ position:fixed; left:50%; bottom:18px; transform:translateX(-50%); background:rgba(44,44,46,0.96);
+            color:#fff; border:1px solid #48484a; border-radius:10px; padding:7px 14px; font-size:12px;
+            font-family:Menlo,monospace; z-index:40; opacity:0; pointer-events:none; transition:opacity 0.18s; }}
+  #toast.show {{ opacity:1; }}
 </style>
 </head>
 <body>
 <div id="bar">
   <span id="title"><b>{title_esc}</b> (0x{func.start:X})</span>
   <div id="controls">
-    <button class="zbtn" onclick="zoomBy(0.8)">-</button>
-    <button class="zbtn" id="zlbl" onclick="fitW()">Fit</button>
-    <button class="zbtn" onclick="zoomBy(1.25)">+</button>
-    <button class="zbtn" onclick="setScale(1)">100%</button>
-    <span class="badge">{len(blocks)}</span>
+    <div class="tabs">
+      <button class="tbtn active" id="tabGraph" onclick="setTab('graph')">Graph</button>
+      <button class="tbtn" id="tabPseudo" onclick="setTab('pseudo')">Pseudo-C</button>
+    </div>
+    <div id="graphCtrls">
+      <button class="zbtn" onclick="zoomBy(0.8)">-</button>
+      <button class="zbtn" id="zlbl" onclick="fitW()">Fit</button>
+      <button class="zbtn" onclick="zoomBy(1.25)">+</button>
+      <button class="zbtn" onclick="setScale(1)">100%</button>
+      <span class="badge">{len(blocks)}</span>
+    </div>
+    <div id="pseudoCtrls">
+      <button class="zbtn" onclick="copyPseudo()">Copy</button>
+    </div>
   </div>
 </div>
 <div id="wrap">
@@ -1939,12 +2004,73 @@ def render_cfg_html(func, out_path: Optional[str] = None) -> str:
     {''.join(svg_nodes)}
   </svg>
 </div>
+<div id="pseudoView">
+  <div class="code-wrap">{pseudo_html}</div>
+</div>
+<div id="toast"></div>
 <script>
   const BASE_W = {canvas_w}, BASE_H = {total_h};
+  const PSEUDO_PLAIN = {pseudo_plain_json};
   const svg = document.getElementById('cfg');
   const wrap = document.getElementById('wrap');
+  const pseudoView = document.getElementById('pseudoView');
+  const graphCtrls = document.getElementById('graphCtrls');
+  const pseudoCtrls = document.getElementById('pseudoCtrls');
+  const tabGraph = document.getElementById('tabGraph');
+  const tabPseudo = document.getElementById('tabPseudo');
   const zlbl = document.getElementById('zlbl');
+  const toastEl = document.getElementById('toast');
+  let curTab = 'graph';
   let scale = 1.0;
+  let toastTimer = null;
+
+  function showToast(msg) {{
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1400);
+  }}
+
+  function copyText(txt, label) {{
+    const done = () => showToast(label || ('Copied ' + txt));
+    if (navigator.clipboard && window.isSecureContext) {{
+      navigator.clipboard.writeText(txt).then(done).catch(() => fallbackCopy(txt, done));
+    }} else {{
+      fallbackCopy(txt, done);
+    }}
+  }}
+
+  function fallbackCopy(txt, onDone) {{
+    try {{
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, ta.value.length);
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (onDone) onDone();
+    }} catch (e) {{}}
+  }}
+
+  function copyPseudo() {{
+    copyText(PSEUDO_PLAIN, 'Pseudo-C copied');
+  }}
+
+  function setTab(tab) {{
+    curTab = tab;
+    const isGraph = (tab === 'graph');
+    wrap.style.display = isGraph ? 'block' : 'none';
+    pseudoView.style.display = isGraph ? 'none' : 'block';
+    graphCtrls.style.display = isGraph ? 'flex' : 'none';
+    pseudoCtrls.style.display = isGraph ? 'none' : 'flex';
+    tabGraph.classList.toggle('active', isGraph);
+    tabPseudo.classList.toggle('active', !isGraph);
+  }}
+
   function setScale(s) {{
     scale = Math.max(0.2, Math.min(2.5, s));
     svg.style.width = Math.round(BASE_W * scale) + 'px';
@@ -1955,6 +2081,48 @@ def render_cfg_html(func, out_path: Optional[str] = None) -> str:
   function fitW() {{
     if (wrap.clientWidth > 0) setScale(Math.min(1.0, (wrap.clientWidth - 8) / BASE_W));
   }}
+
+  let isDown = false, startX = 0, startY = 0, scrollL = 0, scrollT = 0, moved = 0;
+  wrap.addEventListener('mousedown', (e) => {{
+    if (e.button !== 0) return;
+    isDown = true;
+    moved = 0;
+    startX = e.clientX;
+    startY = e.clientY;
+    scrollL = wrap.scrollLeft;
+    scrollT = wrap.scrollTop;
+    wrap.classList.add('dragging');
+  }});
+  window.addEventListener('mousemove', (e) => {{
+    if (!isDown) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    moved = Math.max(moved, Math.abs(dx) + Math.abs(dy));
+    wrap.scrollLeft = scrollL - dx;
+    wrap.scrollTop = scrollT - dy;
+  }});
+  window.addEventListener('mouseup', () => {{
+    isDown = false;
+    wrap.classList.remove('dragging');
+  }});
+
+  svg.addEventListener('click', (e) => {{
+    if (moved > 5) return;
+    const node = e.target.closest('text[data-va]');
+    if (node) copyText(node.getAttribute('data-va'));
+  }});
+
+  window.addEventListener('keydown', (e) => {{
+    if (e.key === 'Tab' || e.key === ' ' || e.key === 'F5') {{
+      e.preventDefault();
+      setTab(curTab === 'graph' ? 'pseudo' : 'graph');
+    }} else if (curTab === 'graph') {{
+      if (e.key === '+' || e.key === '=') zoomBy(1.25);
+      else if (e.key === '-') zoomBy(0.8);
+      else if (e.key === '0') fitW();
+    }}
+  }});
+
   fitW();
   window.addEventListener('load', fitW);
 </script>
