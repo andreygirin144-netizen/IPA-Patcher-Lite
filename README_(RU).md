@@ -157,7 +157,7 @@
 ## 🔄 Как это работает
 
 ```text
-                         [ Выбор .ipa или .tipa ]
+                    [ Выбор .ipa или .tipa ]
                                │
                                ▼
                 Распаковка ZIP → ~/Documents/IPA_Workspace/Temp_ipa/ (или ./tmp)
