@@ -2,335 +2,335 @@
 
 # ⚙️ IPA Patcher Lite
 
-### Автономный локальный патчер для модификации `.ipa` и `.tipa` файлов на чистом Python — без компилятора, без внешних зависимостей
+### Standalone local patcher for modifying `.ipa` and `.tipa` files in pure Python — no compiler, zero external dependencies
 
 [![Python 3.8+](https://img.shields.io/badge/Python-3.8+-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![Pythonista 3](https://img.shields.io/badge/Pythonista-3.4+-FF6B35?style=flat-square)](http://omz-software.com/pythonista/)
 [![a-Shell mini](https://img.shields.io/badge/a--Shell-mini-FF8C00?style=flat-square)](https://apps.apple.com/app/a-shell-mini/id1543537943)
 [![Platform](https://img.shields.io/badge/Platform-iOS%2FiPadOS%20%7C%20macOS%20%7C%20Linux%20%7C%20Windows-lightgrey?style=flat-square)]()
-[![No Dependencies](https://img.shields.io/badge/Зависимости-0%20(Zero--pip)-22C55E?style=flat-square)]()
-[![Version](https://img.shields.io/badge/Версия-1.2.5-blue?style=flat-square)]()
+[![No Dependencies](https://img.shields.io/badge/Dependencies-0%20(Zero--pip)-22C55E?style=flat-square)]()
+[![Version](https://img.shields.io/badge/Version-1.2.5-blue?style=flat-square)]()
 [![License GPLv3](https://img.shields.io/badge/License-GPLv3-red?style=flat-square)](LICENSE)
 
-**Распаковка → редактирование → менеджер субстратов (свой субстрат / ElleKit) → мульти-инъекция твиков (`.deb` / `.zst` / `.dylib`) → глубокое удаление твиков → Mach-O патчи (ASLR 32-bit / Strip / Ad-Hoc с XML+DER) → расширенные патчи → Hex-патчер (VA/Offset, ARM64-дизассемблер, C++/Swift деманглер, Recon с Swift/ObjC, XREFs, ARM64-пресеты, Python-консоль `BinaryView`, `.bndb` кэш, CFG/HTML-граф, SSA Micro-IL, Pseudo-C, ARM64-ассемблер и `.py`-плагины) → редактор баз данных SQLite → пересборка `.ipa` / `.tipa` → Wi-Fi Web Transfer**
+**Unpacking → Editing → Substrate Manager (custom substrate / ElleKit) → Multi-tweak injection (`.deb` / `.zst` / `.dylib`) → Deep tweak removal → Mach-O patches (ASLR 32-bit / Strip / Ad-Hoc with XML+DER) → Advanced patches → Hex Patcher (VA/Offset, ARM64 disassembler, C++/Swift demangler, Recon with Swift/ObjC, XREFs, ARM64 presets, `BinaryView` Python console, `.bndb` cache, CFG/HTML graph, SSA Micro-IL, Pseudo-C, ARM64 assembler & `.py` plugins) → SQLite database editor → Rebuilding `.ipa` / `.tipa` → Wi-Fi Web Transfer**
 
 </div>
 
 -----
 
-## 📖 Содержание
+## 📖 Table of Contents
 
-- [Что это такое](#-что-это-такое)
-- [Возможности](#-возможности)
-- [Интернационализация (i18n) / Multi-language](#-интернационализация-i18n--multi-language-support)
-- [Поддержка TrollStore (.tipa)](#-поддержка-trollstore-tipa)
-- [Как это работает](#-как-это-работает)
-- [Структура проекта](#-структура-проекта)
-- [Установка](#-установка)
-- [Использование](#-использование)
-- [Меню редактирования](#-меню-редактирования)
-- [Файловый шеринг: 3 режима](#-файловый-шеринг-3-режима)
-- [Замена иконки: 5 методов](#-замена-иконки-5-методов)
-- [Инъекция твиков подробно](#-инъекция-твиков-подробно)
-- [Глубокое удаление внедрённых твиков](#-глубокое-удаление-внедрённых-твиков)
-- [Mach-O патчи: ASLR, Strip и Ad-Hoc подпись (mini-ldid)](#-mach-o-патчи-aslr-strip-и-ad-hoc-подпись-mini-ldid)
-- [Zstandard и распаковка архивов](#-zstandard-и-распаковка-архивов)
-- [Менеджер субстратов: свой субстрат и ElleKit](#-менеджер-субстратов-свой-субстрат-и-ellekit)
+- [What is this](#-what-is-this)
+- [Features](#-features)
+- [Internationalization (i18n) / Multi-language support](#-internationalization-i18n--multi-language-support)
+- [TrollStore (.tipa) Support](#-trollstore-tipa-support)
+- [How It Works](#-how-it-works)
+- [Project Structure](#-project-structure)
+- [Installation](#-installation)
+- [Usage](#-usage)
+- [Edit Menu](#-edit-menu)
+- [File Sharing: 3 Modes](#-file-sharing-3-modes)
+- [Icon Replacement: 5 Methods](#-icon-replacement-5-methods)
+- [Tweak Injection in Detail](#-tweak-injection-in-detail)
+- [Deep Removal of Injected Tweaks](#-deep-removal-of-injected-tweaks)
+- [Mach-O Patches: ASLR, Strip & Ad-Hoc Signing (mini-ldid)](#-mach-o-patches-aslr-strip--ad-hoc-signing-mini-ldid)
+- [Zstandard & Archive Extraction](#-zstandard--archive-extraction)
+- [Substrate Manager: Custom Substrate & ElleKit](#-substrate-manager-custom-substrate--ellekit)
 - [Entitlements](#-entitlements)
-- [Расширенные патчи](#-расширенные-патчи)
-- [Глубокая замена Bundle ID / версии](#-глубокая-замена-bundle-id--версии)
-- [Hex-патчер, ARM64-дизассемблер, Recon и XREFs](#-hex-патчер-arm64-дизассемблер-recon-и-xrefs)
-- [Python-консоль, BinaryView API, CFG, Pseudo-C и плагины](#-python-консоль-binaryview-api-cfg-pseudo-c-и-плагины)
-- [Файловый менеджер](#-файловый-менеджер)
-- [Редактор баз данных SQLite](#-редактор-баз-данных-sqlite)
-- [Прореживание бинарника](#-прореживание-бинарника)
-- [Восстановление из резервных копий](#-восстановление-из-резервных-копий)
-- [Web Transfer (передача файлов по Wi-Fi)](#-web-transfer-передача-файлов-по-wi-fi)
-- [Безопасность и отказоустойчивость](#-безопасность-и-отказоустойчивость)
-- [Работа с Mach-O](#-работа-с-mach-o)
-- [Очистка подписи и временных файлов](#-очистка-подписи-и-временных-файлов)
-- [Установка через SideStore / AltStore / TrollStore](#-установка-через-sidestore--altstore--trollstore)
+- [Advanced Patches](#-advanced-patches)
+- [Deep Bundle ID / Version Replacement](#-deep-bundle-id--version-replacement)
+- [Hex Patcher, ARM64 Disassembler, Recon & XREFs](#-hex-patcher-arm64-disassembler-recon--xrefs)
+- [Python Console, BinaryView API, CFG, Pseudo-C & Plugins](#-python-console-binaryview-api-cfg-pseudo-c--plugins)
+- [File Manager](#-file-manager)
+- [SQLite Database Editor](#-sqlite-database-editor)
+- [Binary Thinning](#-binary-thinning)
+- [Backup Restoration](#-backup-restoration)
+- [Web Transfer (Wi-Fi File Transfer)](#-web-transfer-wi-fi-file-transfer)
+- [Security & Resilience](#-security--resilience)
+- [Mach-O Internals](#-mach-o-internals)
+- [Signature & Temp Files Cleanup](#-signature--temp-files-cleanup)
+- [Installing via SideStore / AltStore / TrollStore](#-installing-via-sidestore--altstore--trollstore)
 - [FAQ](#-faq)
-- [Требования](#-требования)
-- [Дисклеймер](#-дисклеймер)
+- [Requirements](#-requirements)
+- [Disclaimer](#-disclaimer)
 
 -----
 
-## 🧩 Что это такое
+## 🧩 What is this
 
-**IPA Patcher Lite** — портативный консольный инструмент для локального анализа, модификации, реверс-инжиниринга и инъекции твиков в `.ipa` и `.tipa` (TrollStore) пакеты. Он умеет менять идентификаторы и метаданные приложения (включая **локализацию имени в `InfoPlist.strings`**), настраивать entitlements (**с извлечением базовых прав из бинарника**), заменять иконку (с маскировкой `Assets.car` вместо его удаления), настраивать файловый шеринг, выполнять **мульти-инъекцию твиков** (`.dylib`, MobileSubstrate-пакеты, `.deb`, `.zst`, фреймворки) с выбором типа команды загрузки (`LOAD` / `WEAK` / `REEXPORT` / `UPWARD`), **выборочной инъекцией в `.appex`** и подключением **любого собственного субстрата (`sb.dylib`)**, **выполнять глубокое сканирование и удаление внедрённых твиков**, применять расширенные патчи (понижение версии iOS **как в `Info.plist`, так и в `LC_BUILD_VERSION` внутри Mach-O**, снятие ограничений по устройствам, удаление плагинов), **снимать ASLR (`MH_PIE`, с предохранителем только для 32-bit), вырезать подпись (`strip`) и выполнять Ad-Hoc подпись (XML + ASN.1 DER)**, редактировать и анализировать бинарники во встроенном Hex-патчере (**с Pure-Python ARM64-дизассемблером, встроенным C++/Swift-деманглером, разведкой символов/ObjC/Swift-типов/C-строк `Recon`, поддержкой `LC_DYLD_CHAINED_FIXUPS` и `LC_DYLD_INFO`, поиском перекрёстных ссылок `XREFs`, калькулятором `VA ↔ Offset`, ARM64-пресетами, а также интерактивной Python-консолью с `BinaryView` API, SQLite-кэшем `.bndb` с пользовательскими именами и комментариями, построением `CFG` и интерактивного SVG/HTML-графа, SSA Micro-IL, структурированным декомпилятором `Pseudo-C` с поддержкой циклов и `switch`/jump-table, встроенным ARM64-ассемблером и системой `.py`-плагинов**), просматривать и править файлы внутри `.app` через интерактивный файловый менеджер, **редактировать встроенные базы данных SQLite (`.db`, `.sqlite`, `.sqlite3`, включая `sqlite_master`)**, удалять 32-битные архитектуры, принимать файлы по Wi-Fi через **Web Transfer**, восстанавливать файлы из резервных копий и готовить пакет к установке через **SideStore**, **AltStore** или **TrollStore** — без джейлбрейка, компилятора и сторонних библиотек.
+**IPA Patcher Lite** is a portable CLI tool for local analysis, modification, reverse engineering, and tweak injection into `.ipa` and `.tipa` (TrollStore) packages. It can change app identifiers and metadata (including **app name localization in `InfoPlist.strings`**), configure entitlements (**with extraction of base entitlements directly from the binary**), replace app icons (masking `Assets.car` instead of deleting it), enable file sharing, perform **multi-tweak injection** (`.dylib`, MobileSubstrate packages, `.deb`, `.zst`, frameworks) with selectable load command types (`LOAD` / `WEAK` / `REEXPORT` / `UPWARD`), **selective `.appex` injection**, and **any custom substrate (`sb.dylib`)**, **deeply scan and remove injected tweaks**, apply advanced patches (lowering minimum iOS version **in both `Info.plist` and Mach-O `LC_BUILD_VERSION`**, removing device restrictions, stripping plugins), **remove ASLR (`MH_PIE`, guarded for 32-bit only), strip code signatures (`strip`), and apply Ad-Hoc signing (XML + ASN.1 DER)**, edit and analyze binaries via the built-in Hex Patcher (**with a Pure-Python ARM64 disassembler, built-in C++/Swift demangler, symbol/ObjC/Swift-type/C-string `Recon`, `LC_DYLD_CHAINED_FIXUPS` and `LC_DYLD_INFO` support, cross-reference finder `XREFs`, `VA ↔ Offset` calculator, ARM64 quick presets, plus an interactive Python console with `BinaryView` API, SQLite `.bndb` cache with persistent user renames & comments, `CFG` & interactive SVG/HTML graph generation, SSA Micro-IL, structured `Pseudo-C` decompiler with loops & `switch`/jump-table recovery, built-in ARM64 assembler, and `.py` plugin runner**), browse and edit files inside `.app` via an interactive file manager, **edit embedded SQLite databases (`.db`, `.sqlite`, `.sqlite3`, including `sqlite_master`)**, thin 32-bit architectures, receive files over Wi-Fi via **Web Transfer**, restore from backups, and prepare packages for **SideStore**, **AltStore**, or **TrollStore** — with no jailbreak, compiler, or third-party dependencies.
 
-Проект построен по концепции **Zero Dependencies**: `pip install` не требуется. Все низкоуровневые операции — разбор Mach-O и FAT/FAT64, инъекция `LC_LOAD_DYLIB`, Ad-Hoc подпись (`CS_CodeDirectory` + SHA-256 + ASN.1 DER), побайтовая замена строк в памяти, декодирование архивов Zstandard и `ar`, дизассемблирование, деманглинг (C++/Swift), SSA-декомпиляция и ассемблирование ARM64, построение графа потока управления (CFG) и экспорт в HTML/SVG, декодирование `LC_DYLD_CHAINED_FIXUPS` и поиск XREFs, маскирование B-дерева каталога ассетов `Assets.car`, работа со встроенной СУБД SQLite — реализованы исключительно на стандартной библиотеке Python и системных API iOS.
+The project is built around the **Zero Dependencies** philosophy: no `pip install` required. All low-level operations — Mach-O and FAT/FAT64 parsing, `LC_LOAD_DYLIB` injection, Ad-Hoc signing (`CS_CodeDirectory` + SHA-256 + ASN.1 DER), in-memory byte-level string patching, Zstandard and `ar` archive decoding, ARM64 disassembly/assembly, C++/Swift demangling, SSA decompilation, CFG construction & HTML/SVG export, `LC_DYLD_CHAINED_FIXUPS` decoding and XREF scanning, `Assets.car` B-tree token masking, and built-in SQLite management — are implemented purely using the Python standard library and native iOS system APIs.
 
-Скрипт оптимизирован для локального запуска на iPhone и iPad (**Pythonista 3**, **a-Shell mini**), а также работает нативно на macOS, Linux и Windows. Окружение определяется через `try/except import` и `sys.platform`, и под него автоматически адаптируются распаковка архивов, файловые диалоги и доступные системные функции (например, Share Sheet и `ui.WebView` работают только в Pythonista на iOS). Все операции с файловой системой и архивами защищены от directory traversal и имеют ограничения на размер и структуру данных, чтобы не падать и не портить бинарники на повреждённых или враждебных входных файлах.
+The script is optimized to run locally on iPhone and iPad (**Pythonista 3**, **a-Shell mini**), and also works natively on macOS, Linux, and Windows. The runtime environment is detected via `try/except import` and `sys.platform`, automatically adapting archive extraction, file pickers, and available system features (e.g., Share Sheet and `ui.WebView` are available in Pythonista on iOS). All filesystem and archive operations are protected against directory traversal and enforce size/structure limits so they will not crash or corrupt binaries on malformed or hostile inputs.
 
 -----
 
-## ✨ Возможности
+## ✨ Features
 
-| Категория | Описание |
+| Category | Description |
 | :--- | :--- |
-| 🌍 **Многоязычность (i18n)** | Поддержка английского и русского языков с автоопределением по системе, переключением «на лету» (пункт 18) и сохранением в конфиг (`~/Documents/IPA_Workspace/config.json`) |
-| 📦 **Потоковая распаковка / упаковка IPA и TIPA** | Извлекает и собирает `.ipa` и `.tipa` (ZIP) чанками по 1 МБ с сохранением POSIX-симлинков и Unix-прав доступа (`chmod`); выбор степени сжатия (`Stored`, `Deflate 6`, `Deflate 9`); при сжатии `Deflate 6` текстовые файлы (`.json`, `.plist`, `.strings`, `.xml`, `.html`, `.css`, `.js`, `.txt`, `.nib`, `.xib`) автоматически жмутся на уровне `9`; адаптивная задержка для пакетов >100 МБ / >500 МБ / >1 ГБ; временная папка `Temp_ipa/` (или `./tmp` вне Pythonista) очищается по завершении |
-| 🏪 **Поддержка TrollStore (.tipa)** | Автоматическая подготовка `entitlements.plist` с TrollStore-флагами, настройка `Info.plist`, упаковка без сжатия (`ZIP_STORED`), **авто-предложение Ad-Hoc подписи (XML + DER) всех Mach-O перед сборкой**; переключение формата IPA/TIPA «на лету» (пункт 19) |
-| ✏️ **Редактирование Info.plist** | Имя (`CFBundleDisplayName` / `CFBundleName`) **с обновлением всех локализаций `*.lproj/InfoPlist.strings`** (UTF-8, UTF-16, bplist, XML), версия (`CFBundleShortVersionString`), номер сборки (`CFBundleVersion`); безопасное чтение и запись plist с fallback-восстановлением |
-| 📜 **Журнал сборок (`changelog.json`)** | При изменении имени, версии или Bundle ID автоматически сохраняет запись о сборке (приложение, версия, список изменений, время, имя файла) в `~/Documents/IPA_Workspace/Patched_ipa/changelog.json` |
-| 🔑 **Смена Bundle ID** | Каскадно обновляет идентификатор в основном `Info.plist`, во всех `PlugIns/*.appex`, в `Watch/*.app` и в любых вложенных `.appex` по дереву `.app` |
-| 🧬 **Глубокая замена ID и версии** | Единая функция патча Bundle ID и версии во всех Mach-O (с `\x00`-паддингом) и текстовых файлах (без нулей) пакета до 200 МБ; точный подсчет вхождений |
-| 🔐 **Настройка Entitlements** | Генерация `entitlements.plist` с автоопределением Team ID из `embedded.mobileprovision` **и извлечением существующих прав из бинарника (`LC_CODE_SIGNATURE`)**; бесплатные и платные Apple ID; вырезание конфликтующих App Groups / iCloud; JIT и Extended Memory; TrollStore-флаги для `.tipa` |
-| ✍️ **Ad-Hoc подпись (mini-ldid) + DER** | Встроенный генератор `CS_SuperBlob` / `CS_CodeDirectory` v`0x20400` на чистом Python с постраничными SHA-256 хешами (4 КБ) и вшиванием `entitlements.plist` сразу в **XML (слот `-5`) и ASN.1 DER (слот `-7`)**; поддержка тонких и FAT/FAT64 бинарников |
-| 🛡️ **Удаление ASLR (32-bit Guard) и Strip подписи** | **Пункт 21 и Mach-O Tools (9, 10):** снятие флага `MH_PIE` (**с жёстким предохранителем: заблокировано для 64-bit / универсальных бинарников, работает только на 32-bit**) и вырезание `LC_CODE_SIGNATURE` с безопасной обрезкой хвоста, пересчётом `__LINKEDIT` и перепаковкой FAT/FAT64 |
-| 📁 **Файловый шеринг: 3 режима** | Старый (`UIFileSharingEnabled`), современный (`LSSupportsOpeningDocumentsInPlace`) или гибридный (оба ключа); во всех режимах включается `UISupportsDocumentBrowser` |
-| 🖼️ **Гибридная замена иконки** | 5 методов: гибридный (маскировка `Assets.car` + loose-иконки), только маскировка BOM-индекса, только loose-иконки, стандартная замена, удаление `Assets.car`. Маскировка (`AppIcon` → `XppIcon`) исключает вылеты на iOS 15–17+ |
-| 🎨 **Оптимизация иконок через Pillow** | Ресайз под нужный размер (`@2x` / `@3x` / `~ipad`), квантование мелких значков; без Pillow — безопасный fallback на прямое копирование |
-| 🔢 **Автоинкремент CFBundleVersion** | При замене иконки номер сборки увеличивается, чтобы iOS сбросила кэш иконок в SpringBoard |
-| 💉 **Мульти-инъекция твиков** | Выбор сразу нескольких `.dylib`, `.zip`, `.deb`, `.tar`, `.lzma`, `.xz`, `.gz`, `.tgz`, `.zst` за проход; фреймворки, бандлы и библиотеки копируются с дедупликацией; зависимости из `DEBIAN/control` резолвятся автоматически; **выбор типа load-команды** (`LOAD`/`WEAK`/`REEXPORT`/`UPWARD`) |
-| 🧹 **Глубокое удаление внедрённых твиков** | **Пункт меню 20:** глубокое сканирование Mach-O бинарников на хуки (`MSHookFunction`, `DobbyHook`, `EKHook`, `LHHookFunctions`, `rebind_symbols`), удаление/ослабление load-команд без сдвига индексов `dyld`, подчистка orphan-субстратов и сопутствующих файлов/бандлов |
-| 🧩 **Выборочная инъекция в App Extensions** | Перед инъекцией можно выбрать: вшивать только в основной бинарник (безопаснее для виджетов/уведомлений), во все `PlugIns/*.appex` или выбрать конкретные расширения вручную |
-| 🗜️ **Pure-Python Zstandard** | Модуль `zstd_lite.py` распаковывает Rootless-твики `.zst` (`data.tar.zst`, `control.tar.zst`) без внешних модулей и без `subprocess` — это обходит блокировки iOS-песочницы |
-| 🛡️ **Системный libarchive (ctypes)** | На iOS используется нативная `/usr/lib/libarchive.2.dylib` для LZMA/XZ при отсутствии модуля `_lzma` в Pythonista |
-| 🌍 **Кроссплатформенная распаковка** | iOS — чистый Python `ar`/`zstd_lite` + `libarchive`; macOS/Linux — системная `ar` и `tarfile`; Windows и не только — встроенный Pure-Python парсер `ar`-контейнера |
-| 🧩 **Менеджер субстратов (свой / ElleKit)** | Сканирование и выбор субстратов из `assets/`, импорт **любого кастомного субстрата** (`.dylib`, `.deb`, `.zip`, `.zst`) с фильтрацией и выбором нужной `.dylib`, предохранители от случайной перезаписи `sb.dylib`, режим «без субстрата» |
-| 🛡️ **Проверка dylib перед инъекцией** | Валидация заголовков Mach-O, отклонение 32-битных файлов, сканирование на подозрительные вызовы (`system`, `popen`, `exec*`, `fork`, `ptrace`, `task_for_pid`, `mach_vm_*`) |
-| 🛣️ **@rpath / @executable_path / @loader_path** | Переключаемый режим путей загрузки динамических библиотек с поддержкой внутренних связей твиков, **WEAK/REEXPORT/UPWARD-команд и управления `LC_RPATH`** |
-| 🔍 **Проверка шифрования** | Определяет `LC_ENCRYPTION_INFO` / `LC_ENCRYPTION_INFO_64` (`cryptid`) перед инъекцией; **блокирует инъекцию в зашифрованные (FairPlay) IPA** |
-| 🩻 **Проверка архитектуры и thinning** | Валидирует ARM64/ARM64e и автоматически утоньшает FAT-бинарник до arm64-среза перед инъекцией |
-| 🩻 **Прореживание бинарника** | Пункт меню 16: удаление 32-битных архитектур (ARMv7/v7s) из FAT и FAT64 бинарников с освобождением места под load-команды |
-| 🧵 **Патч строк в бинарниках** | Побайтовая замена путей загрузки с сохранением длины и `\x00`-паддингом через `mmap` |
-| 🛠️ **Расширенные патчи** | Понижение `MinimumOSVersion` (**в Info.plist и в Mach-O `LC_BUILD_VERSION` / `LC_VERSION_MIN_IPHONEOS`**), удаление `UISupportedDevices`, `PlugIns`, Apple Watch, `CFBundleURLTypes`, фикс белой иконки |
-| 📝 **Расширенное редактирование JSON** | Полный `Info.plist` экспортируется во временный JSON для редактирования в любом текстовом редакторе |
-| 🔧 **Hex-патчер, ARM64-дизассемблер, Деманглер, Recon и XREFs** | Поиск/замена HEX/строк/масок, поиск без учёта регистра, семантические карточки, `VA ↔ Offset`, **ARM64 Quick Patcher** (`RET`, `NOP`, `BOOL`, `INT32/64`, `FLOAT32/64`, `B <VA>`), **Pure-Python ARM64-дизассемблер** с аннотациями `ADRP+ADD`/`LDR`, **Pure-Python C++/Swift-деманглер** (`_Z`, `_$s`), **Recon** (`LC_SYMTAB`, `__stubs`/`__got` + `LC_DYLD_CHAINED_FIXUPS` и `LC_DYLD_INFO`, ObjC, `__cstring`), **поиск перекрёстных ссылок `XREFs`** (прямых и через `__objc_selrefs`/`__cfstring`/`__got`), undo и JSON-патчи (`JSON_Patches/`) |
-| 🐍 **Python-консоль, BinaryView API, .bndb кэш, Micro-IL, CFG/HTML и Pseudo-C** | **Пункты 9–10 в Hex-редакторе:** мини-движок в стиле Binary Ninja — объектная модель `BinaryView` / `Function` / `BasicBlock` / `AppBundle`, индексация `LC_FUNCTION_STARTS`, парсинг `__objc_classlist` (классы, методы `-`/`+`, `IMP`, `ivars`) и **метаданных Swift (`__swift5_types`)**, **SQLite-кэш анализа `.bndb`** (`BNDB_Cache/`, `save_db()`, `rename()`, `comment()`, `analyze_types()`), **SSA Micro-IL (`fn.il()`)**, **структурированный декомпилятор `Pseudo-C / Pseudo-ObjC` (`fn.pseudo()`)** с доминаторами, циклами `while` и распознаванием `switch`/jump-table, **интерактивный HTML/SVG-граф CFG (`fn.graph_html()`)** с зумом и `ui.WebView`, встроенный **ARM64-ассемблер** (`bv.asm` / `bv.patch_asm`) и запуск `.py`-плагинов из `Scripts/` |
-| 📁 **Файловый менеджер** | Навигация по `.app`, поиск файлов по маске, просмотр и редактирование plist/JSON/текста, расширенные инструменты Mach-O (1–11), фиксация изменений, автооткат при невалидной структуре |
-| 🗄️ **Редактор баз данных SQLite** | Встроенное редактирование файлов `.db`, `.sqlite`, `.sqlite3`: автоматическое чтение схемы, скрытые системные таблицы, `sqlite_master` (`PRAGMA writable_schema = ON`), вертикальный/горизонтальный просмотр таблиц, точечное изменение значений ячеек, произвольные SQL-запросы, автобэкап, откат и автосброс WAL |
-| 🌐 **Wi-Fi Web Transfer** | Встроенный защищённый HTTP/1.1 сервер (`web_transfer.py`) для загрузки файлов до 5 ГБ на iPhone через браузер с PIN-кодом, анти-брутфорсом, бан-листом (`IPA_Patcher_Logs/`) и двуязычным веб-интерфейсом |
-| 🔄 **Восстановление из резервных копий** | Пункт меню 17: восстановление `Info.plist` и бинарников из бэкапов; локальное восстановление баз данных (с очисткой `-wal`/`-shm`/`-journal`) и файлов прямо в файловом менеджере |
-| ✅ **Строгая валидация y/n и проверка места** | `ask_yes_no` принимает только `y`/`yes`/`д`/`да` или `n`/`no`/`н`/`нет` и переспрашивает при другом вводе; `check_disk_space()` предупреждает о нехватке свободного места |
-| 🧹 **Удаление подписи и мусора** | Чистит `_CodeSignature/`, `SC_Info/`, `embedded.mobileprovision`, `CodeResources`, `PkgInfo`, `Library`/`Applications`/`DEBIAN`, артефакт `SignedByEsign` |
-| 🗑️ **Автоочистка после запуска** | По завершении удаляются рабочая временная папка `Temp_ipa/` и журнал отката `undo_log.json` Hex-патчера |
-| 📲 **Отправка в SideStore / AltStore / TrollStore** | В Pythonista на iOS открывается системный Share Sheet; для `.tipa` предлагается установка через TrollStore |
-| 📱 **Умный выбор файлов** | В Pythonista — системные диалоги; на остальных платформах — список файлов из `~/Documents/tmp` / `IPA_Patcher_Files` / `Temp_ipa/` с выбором по номеру, диапазонам и `all` |
+| 🌍 **Multi-language (i18n)** | Supports English and Russian with automatic system language detection, live switching (menu option 18), and persistent config (`~/Documents/IPA_Workspace/config.json`) |
+| 📦 **Streaming IPA & TIPA Unpack/Pack** | Extracts and repacks `.ipa` and `.tipa` (ZIP) in 1 MB chunks while preserving POSIX symlinks and Unix permissions (`chmod`); selectable compression (`Stored`, `Deflate 6`, `Deflate 9`); in `Deflate 6` mode, text files (`.json`, `.plist`, `.strings`, `.xml`, `.html`, `.css`, `.js`, `.txt`, `.nib`, `.xib`) are automatically compressed at level `9`; adaptive delay for packages >100 MB / >500 MB / >1 GB; `Temp_ipa/` (or `./tmp` outside Pythonista) is cleaned up on exit |
+| 🏪 **TrollStore (.tipa) Support** | Automatically prepares `entitlements.plist` with TrollStore flags, configures `Info.plist`, packs uncompressed (`ZIP_STORED`), **auto-prompts for Ad-Hoc signing (XML + DER) of all Mach-O binaries before packing**; live IPA/TIPA format toggle (option 19) |
+| ✏️ **Info.plist Editing** | App name (`CFBundleDisplayName` / `CFBundleName`) **with updates across all `*.lproj/InfoPlist.strings` localizations** (UTF-8, UTF-16, bplist, XML), version (`CFBundleShortVersionString`), build number (`CFBundleVersion`); safe plist loading/saving with recovery fallback |
+| 📜 **Build Changelog (`changelog.json`)** | Automatically logs build metadata (app, version, list of changes, timestamp, filename) to `~/Documents/IPA_Workspace/Patched_ipa/changelog.json` whenever name, version, or Bundle ID changes |
+| 🔑 **Bundle ID Changing** | Cascades the new identifier across the main `Info.plist`, all `PlugIns/*.appex`, `Watch/*.app`, and any nested `.appex` bundles inside `.app` |
+| 🧬 **Deep Bundle ID & Version Patching** | Unified string patcher across all Mach-O binaries (with `\x00` padding) and plain text files (no null padding) up to 200 MB; exact match counter |
+| 🔐 **Entitlements Configuration** | Generates `entitlements.plist` with auto-detected Team ID from `embedded.mobileprovision` **and extraction of existing entitlements from the binary (`LC_CODE_SIGNATURE`)**; Free & Paid Apple IDs; strips conflicting App Groups / iCloud keys; JIT and Extended Virtual Memory; TrollStore flags for `.tipa` |
+| ✍️ **Ad-Hoc Signing (mini-ldid) + DER** | Built-in pure-Python `CS_SuperBlob` / `CS_CodeDirectory` v`0x20400` generator with 4 KB page SHA-256 hashes, embedding `entitlements.plist` into both **XML (slot `-5`) and ASN.1 DER (slot `-7`)**; supports thin and FAT/FAT64 binaries |
+| 🛡️ **ASLR Removal (32-bit Guard) & Signature Strip** | **Menu 21 & Mach-O Tools (9, 10):** clears `MH_PIE` (**with a hard safety guard: blocked for 64-bit / universal binaries, 32-bit only**) and strips `LC_CODE_SIGNATURE` with safe tail truncation, `__LINKEDIT` recalculation, and FAT/FAT64 repacking |
+| 📁 **File Sharing: 3 Modes** | Legacy (`UIFileSharingEnabled`), Modern iOS 14+ (`LSSupportsOpeningDocumentsInPlace`), or Hybrid (both keys); `UISupportsDocumentBrowser` is always enabled |
+| 🖼️ **Hybrid Icon Replacement** | 5 methods: Hybrid (`Assets.car` masking + loose icons), Mask `Assets.car` only, Loose icons only, Standard replacement, Delete `Assets.car`. Masking (`AppIcon` → `XppIcon`) prevents crashes on iOS 15–17+ |
+| 🎨 **Pillow Icon Optimization** | Resizes source PNG to target sizes (`@2x` / `@3x` / `~ipad`) and quantizes small icons; safe direct byte-copy fallback when Pillow is absent |
+| 🔢 **CFBundleVersion Auto-Increment** | Automatically bumps the build number after icon replacement so SpringBoard invalidates its icon cache |
+| 💉 **Multi-Tweak Injection** | Pick multiple `.dylib`, `.zip`, `.deb`, `.tar`, `.lzma`, `.xz`, `.gz`, `.tgz`, `.zst` files in one pass; deduplicates frameworks, bundles, and dylibs; auto-resolves `DEBIAN/control` dependencies; **selectable load command type** (`LOAD`/`WEAK`/`REEXPORT`/`UPWARD`) |
+| 🧹 **Deep Tweak Removal** | **Menu option 20:** deeply scans Mach-O binaries for hook signatures (`MSHookFunction`, `DobbyHook`, `EKHook`, `LHHookFunctions`, `rebind_symbols`), removes/weakens load commands without shifting `dyld` ordinals, cleans orphan substrates and associated files/bundles |
+| 🧩 **Selective App Extension Injection** | Choose before injecting: main executable only (safer for widgets/notifications), all `PlugIns/*.appex`, or pick specific extensions manually |
+| 🗜️ **Pure-Python Zstandard** | `zstd_lite.py` decompresses Rootless `.zst` tweaks (`data.tar.zst`, `control.tar.zst`) with zero external dependencies and no `subprocess`, bypassing iOS sandbox restrictions |
+| 🛡️ **System libarchive (ctypes)** | Uses native `/usr/lib/libarchive.2.dylib` on iOS for LZMA/XZ archives when Pythonista lacks `_lzma` |
+| 🌍 **Cross-Platform Extraction** | iOS — pure-Python `ar`/`zstd_lite` + `libarchive`; macOS/Linux — system `ar` and `tarfile`; Windows & others — built-in pure-Python `ar` container parser |
+| 🧩 **Substrate Manager (Custom / ElleKit)** | Scans and selects substrates from `assets/`, imports **any custom substrate** (`.dylib`, `.deb`, `.zip`, `.zst`) with `.dylib` filtering and selection, includes overwrite guards for `sb.dylib`, and supports "NO substrate" mode |
+| 🛡️ **Pre-Injection dylib Validation** | Validates Mach-O headers, rejects 32-bit files, scans for suspicious calls (`system`, `popen`, `exec*`, `fork`, `ptrace`, `task_for_pid`, `mach_vm_*`) |
+| 🛣️ **@rpath / @executable_path / @loader_path** | Switchable load path prefix for injected libraries and internal tweak links, plus **WEAK/REEXPORT/UPWARD commands and `LC_RPATH` management** |
+| 🔍 **Encryption Check** | Inspects `LC_ENCRYPTION_INFO` / `LC_ENCRYPTION_INFO_64` (`cryptid`) before injection; **blocks injection into FairPlay-encrypted IPAs** |
+| 🩻 **Architecture Check & Thinning** | Validates ARM64/ARM64e and automatically thins FAT binaries to the arm64 slice prior to injection |
+| 🩻 **Binary Thinning** | Menu option 16: strips 32-bit architectures (ARMv7/v7s) from FAT and FAT64 binaries to reclaim header space for load commands |
+| 🧵 **Binary String Patching** | Byte-for-byte load path patching preserving length with `\x00` padding via `mmap` |
+| 🛠️ **Advanced Patches** | Lowers `MinimumOSVersion` (**in both `Info.plist` and Mach-O `LC_BUILD_VERSION` / `LC_VERSION_MIN_IPHONEOS`**), removes `UISupportedDevices`, `PlugIns`, Apple Watch, `CFBundleURLTypes`, white icon fix |
+| 📝 **Advanced JSON Editing** | Exports the entire `Info.plist` to a temporary JSON file for editing in any text editor |
+| 🔧 **Hex Patcher, ARM64 Disassembler, Demangler, Recon & XREFs** | HEX/string/mask search & replace, case-insensitive search, semantic string cards, `VA ↔ Offset` calculator, **ARM64 Quick Patcher** (`RET`, `NOP`, `BOOL`, `INT32/64`, `FLOAT32/64`, `B <VA>`), **Pure-Python ARM64 Disassembler** with `ADRP+ADD`/`LDR` annotations, **Pure-Python C++/Swift Demangler** (`_Z`, `_$s`), **Recon** (`LC_SYMTAB`, `__stubs`/`__got` + `LC_DYLD_CHAINED_FIXUPS` & `LC_DYLD_INFO`, ObjC, `__cstring`), **XREFs scanner** (direct and via `__objc_selrefs`/`__cfstring`/`__got`), undo log, and JSON patches (`JSON_Patches/`) |
+| 🐍 **Python Console, BinaryView API, .bndb Cache, Micro-IL, CFG/HTML & Pseudo-C** | **Hex Editor options 9–10:** a Binary Ninja-style mini-engine — `BinaryView` / `Function` / `BasicBlock` / `AppBundle` object model, `LC_FUNCTION_STARTS` indexing, `__objc_classlist` parsing (classes, `-`/`+` methods, `IMP`, `ivars`) & **Swift metadata (`__swift5_types`)**, **SQLite `.bndb` analysis cache** (`BNDB_Cache/`, `save_db()`, `rename()`, `comment()`, `analyze_types()`), **SSA Micro-IL (`fn.il()`)**, **structured `Pseudo-C / Pseudo-ObjC` decompiler (`fn.pseudo()`)** with dominators, `while` loops & `switch`/jump-table recovery, **interactive HTML/SVG CFG graph (`fn.graph_html()`)** with zoom & `ui.WebView`, built-in **ARM64 assembler** (`bv.asm` / `bv.patch_asm`), and `.py` plugin runner from `Scripts/` |
+| 📁 **File Manager** | Browse `.app` directories, wildcard file search, plist/JSON/text editing, advanced Mach-O Tools (1–11), change tracking, auto-rollback on invalid binary structure |
+| 🗄️ **SQLite Database Editor** | Built-in editor for `.db`, `.sqlite`, `.sqlite3`: auto schema reading, hidden system tables, `sqlite_master` (`PRAGMA writable_schema = ON`), vertical/horizontal table views, cell-level editing, custom SQL queries, auto-backup, rollback, and WAL checkpointing |
+| 🌐 **Wi-Fi Web Transfer** | Built-in secure HTTP/1.1 server (`web_transfer.py`) for uploading files up to 5 GB to iPhone via browser with PIN auth, brute-force protection, IP blacklist (`IPA_Patcher_Logs/`), and bilingual web UI |
+| 🔄 **Backup Restoration** | Menu option 17: restore `Info.plist` and binaries from backups; local restoration of SQLite databases (cleaning `-wal`/`-shm`/`-journal`) and files directly inside File Manager |
+| ✅ **Strict y/n Validation & Disk Check** | `ask_yes_no` strictly accepts `y`/`yes`/`д`/`да` or `n`/`no`/`н`/`нет`; `check_disk_space()` warns when free disk space is low |
+| 🧹 **Signature & Junk Cleanup** | Removes `_CodeSignature/`, `SC_Info/`, `embedded.mobileprovision`, `CodeResources`, `PkgInfo`, `Library`/`Applications`/`DEBIAN`, and `SignedByEsign` artifact |
+| 🗑️ **Auto-Cleanup After Run** | Deletes `Temp_ipa/` working folder and Hex Patcher `undo_log.json` on exit |
+| 📲 **Export to SideStore / AltStore / TrollStore** | Opens system Share Sheet in Pythonista on iOS; prompts TrollStore installation for `.tipa` |
+| 📱 **Smart File Picker** | Native file picker in Pythonista; numbered list from `~/Documents/tmp` / `IPA_Patcher_Files` / `Temp_ipa/` on other platforms supporting single numbers, ranges, and `all` |
 
 -----
 
-## 🌍 Интернационализация (i18n) / Multi-language support
+## 🌍 Internationalization (i18n) / Multi-language support
 
-Проект полностью поддерживает два языка: **русский** и **английский**.
+The project fully supports two languages: **English** and **Russian**.
 
-- **Автоопределение:** при первом запуске язык интерфейса автоматически определяется по системным настройкам устройства (включая `NSLocale` в Pythonista на iOS и переменные окружения на ПК).
-- **Переключение «на лету»:** доступно в любой момент через пункт меню **18** (и пункт **12** в `web_transfer.py`) или при запуске через аргумент командной строки: `python3 main.py --lang en` (или `--lang ru`).
-- **Сохранение:** выбранный язык автоматически сохраняется в конфигурационном файле `~/Documents/IPA_Workspace/config.json`.
-- **Модульная архитектура:** тексты вынесены в чистые модульные JSON-словари в папке `locales/`, разделённые по компонентам (`_core.json`, `_explorer.json`, `_hex.json`, `_web.json`), что позволяет легко добавлять новые языки.
+- **Auto-detection:** on first launch, the UI language is automatically detected from system settings (including `NSLocale` in Pythonista on iOS and environment variables on desktop).
+- **Live switching:** switch anytime via menu option **18** (and option **12** in `web_transfer.py`) or launch with CLI arguments: `python3 main.py --lang en` (or `--lang ru`).
+- **Persistence:** selected language is saved in `~/Documents/IPA_Workspace/config.json`.
+- **Modular architecture:** strings are organized into clean modular JSON dictionaries inside `locales/`, split by component (`_core.json`, `_explorer.json`, `_hex.json`, `_web.json`), making it easy to add more languages.
 
 -----
 
-## 🏪 Поддержка TrollStore (.tipa)
+## 🏪 TrollStore (.tipa) Support
 
-Скрипт полностью поддерживает `.tipa` для TrollStore — специального формата, который требует особой подготовки пакета.
+The script fully supports `.tipa` packages for TrollStore, which require special bundle preparation.
 
-**Автоматические настройки для `.tipa`:**
+**Automatic `.tipa` configurations:**
 
-- **Entitlements для TrollStore** — в `entitlements.plist` автоматически добавляются флаги (с сохранением базовых прав из `entitlements.plist` или встроенных прав из `LC_CODE_SIGNATURE`):
-  - `com.apple.developer.kernel.extended-virtual-addressing: true` — снятие лимитов ОЗУ
+- **TrollStore Entitlements** — automatically merges these flags into `entitlements.plist` (preserving existing entitlements from `entitlements.plist` or embedded inside `LC_CODE_SIGNATURE`):
+  - `com.apple.developer.kernel.extended-virtual-addressing: true` — lifts RAM limits
   - `com.apple.security.cs.allow-jit: true`
   - `com.apple.security.cs.allow-unsigned-executable-memory: true`
   - `com.apple.security.cs.disable-library-validation: true`
   - `get-task-allow: true`
-- **Настройка `Info.plist` для совместимости:**
-  - `UIApplicationSupportsMultipleScenes: false` — отключает поддержку нескольких сцен
-  - `UISupportsDocumentBrowser: true` — включает браузер документов
-  - `UIFileSharingEnabled: true` — включает файловый шеринг
-  - `LSSupportsOpeningDocumentsInPlace: true` — поддержка открытия документов на месте
-- **Автоматическая Ad-Hoc подпись (XML + DER) перед упаковкой:** перед сборкой `.tipa` скрипт предлагает прогнать встроенную `adhoc_sign_binary()` по главному бинарнику и всем `.dylib` / `.framework` / `.appex` внутри `.app` с автоматическим вшиванием подготовленного `entitlements.plist` сразу в XML (`-5`) и ASN.1 DER (`-7`) слоты (если подпись уже выполнялась через пункт `21 → 4`, повторная подпись пропускается).
-- **Упаковка без сжатия (`ZIP_STORED`)** — TrollStore требует несжатые `.tipa` для быстрой установки. Скрипт сам определяет формат и применяет нужный метод упаковки.
-- **Автоопределение и переключение формата** — по расширению (`.tipa` / `.ipa`) на всех этапах: распаковка, редактирование, упаковка и установка; переключение между IPA и TIPA доступно «на лету» через пункт меню **19**.
-- **Установка через TrollStore** — после сборки `.tipa` скрипт предлагает открыть Share Sheet; в Pythonista на iOS появится системное меню «Открыть в», где можно выбрать TrollStore.
+- **`Info.plist` compatibility tweaks:**
+  - `UIApplicationSupportsMultipleScenes: false` — disables multi-scene support
+  - `UISupportsDocumentBrowser: true` — enables Document Browser
+  - `UIFileSharingEnabled: true` — enables File Sharing
+  - `LSSupportsOpeningDocumentsInPlace: true` — enables opening documents in place
+- **Automatic Ad-Hoc Signing (XML + DER) before packing:** before packing `.tipa`, the script offers to run the built-in `adhoc_sign_binary()` on the main executable and all `.dylib` / `.framework` / `.appex` files inside `.app`, embedding the prepared `entitlements.plist` into both XML (`-5`) and ASN.1 DER (`-7`) slots (skipped if already signed via option `21 → 4`).
+- **Uncompressed packing (`ZIP_STORED`)** — TrollStore requires uncompressed `.tipa` archives for fast installation. The script detects the format and applies the proper packaging method automatically.
+- **Auto-detection & live format switching** — detects `.tipa` / `.ipa` by extension at every stage (unpack, edit, pack, install); switch between IPA and TIPA on the fly via menu option **19**.
+- **TrollStore Installation** — after building `.tipa`, the script offers to open the Share Sheet; in Pythonista on iOS, select TrollStore from the system "Open In" sheet.
 
-**Особенности:**
+**Notes:**
 
-- Весь функционал патчинга (имя, версия, Bundle ID, иконка, твики, Mach-O патчи, BinaryView и т.д.) работает одинаково для `.ipa` и `.tipa`.
-- Отличаются только метод упаковки (`ZIP_STORED` для `.tipa`, настраиваемое сжатие `ZIP_DEFLATED` для `.ipa`) и автоматические настройки entitlements.
-- Итоговый файл получает расширение `.tipa` и сохраняется в `Patched_ipa`.
+- All patching features (name, version, Bundle ID, icon, tweaks, Mach-O patches, BinaryView, etc.) work identically for both `.ipa` and `.tipa`.
+- The only differences are the packing compression (`ZIP_STORED` for `.tipa`, configurable `ZIP_DEFLATED` for `.ipa`) and automatic entitlement flags.
+- Output files receive the `.tipa` extension and are saved to `Patched_ipa`.
 
 -----
 
-## 🔄 Как это работает
+## 🔄 How It Works
 
 ```text
-                         [ Выбор .ipa или .tipa ]
+                         [ Pick .ipa or .tipa ]
                                │
                                ▼
-                Распаковка ZIP → ~/Documents/IPA_Workspace/Temp_ipa/ (или ./tmp)
+              Extract ZIP → ~/Documents/IPA_Workspace/Temp_ipa/ (or ./tmp)
                                │
                                ▼
-                  Поиск Payload/*.app, чтение Info.plist
+                 Locate Payload/*.app, read Info.plist
                                │
                                ▼
         ┌──────────────────────────────────────────────────────────────┐
-        │                 Интерактивное меню (1–21)                    │
-        │  имя (с локализацией) · версия · сборка · Bundle ID          │
-        │  формат (IPA/TIPA) · иконка (5 методов) · мульти-твики       │
-        │  удаление твиков · Mach-O (ASLR 32b / Strip / Ad-Hoc XML+DER)│
-        │  entitlements · расширенные патчи (Plist + LC_BUILD_VERSION) │
-        │  Hex/ARM64/Дизасм/Demangler/Recon/XREFs/BinaryView/CFG/HTML  │
-        │  ФМ + SQLite · прореживание бинарника · субстрат · бэкапы    │
+        │                  Interactive Menu (1–21)                     │
+        │  name (localized) · version · build · Bundle ID              │
+        │  format (IPA/TIPA) · icon (5 methods) · multi-tweaks         │
+        │  tweak removal · Mach-O (ASLR 32b / Strip / Ad-Hoc XML+DER)  │
+        │  entitlements · advanced patches (Plist + LC_BUILD_VERSION)  │
+        │  Hex/ARM64/Disasm/Demangler/Recon/XREFs/BinaryView/CFG/HTML  │
+        │  FM + SQLite · binary thinning · substrate · backups         │
         └──────────────────────────────────────────────────────────────┘
                                │
         ┌───────────────┬──────────────┬───────────────┬────────────────┬──────────────┬──────────────┐
         ▼               ▼              ▼               ▼                ▼              ▼              ▼
-  Bundle ID /      Мульти-инъекция  Замена иконки   Entitlements &   Расширенные     ARM64 RE &     Файловый
-  версия            · проверка       (5 методов)     Mach-O патчи     патчи          Hex патчер     менеджер и
-  · Info.plist        dylib-заголов. · маскировка     · Team ID / из  · lower iOS    · HEX/маски    базы данных
-  · appex/Watch     · выбор cmd_type   Assets.car       бинарника       (+ Mach-O)   · VA/Offset    · навигация
-  · опц. глубокий     & целевых        (BOM-индекс)   · ASLR (32-bit) · remove       · ARM64 патчи  · plist/JSON
-    патч бинарников   .appex         · loose-иконки   · Strip подписи   PlugIns/Watch· Дизасм/XREFs · SQLite
-  · локализация     · LC_LOAD/WEAK/  · автоинкремент  · Ad-Hoc (SHA256· URL/white    · Demangler /  · Mach-O Tools
-    InfoPlist.strings REEXPORT/UPWARD  CFBundleVersion  XML + DER)      icon fix       Swift / .bndb  (1–11)
+  Bundle ID /      Multi-Injection  Icon Replace    Entitlements &   Advanced        ARM64 RE &     File Manager
+  Version           · dylib header   (5 methods)     Mach-O Patches   Patches         Hex Patcher    & Databases
+  · Info.plist        validation     · Assets.car    · Team ID / from · lower iOS    · HEX/masks    · browse
+  · appex/Watch     · cmd_type &       masking         binary         (+ Mach-O)   · VA/Offset    · plist/JSON
+  · opt. deep         target .appex  · loose icons   · ASLR (32-bit) · remove       · ARM64 patch  · SQLite
+    binary patch    · LC_LOAD/WEAK/  · auto-bump     · Strip sig      PlugIns/Watch· Disasm/XREFs · Mach-O Tools
+  · localized         REEXPORT/UPWARD  CFBundleVer   · Ad-Hoc (SHA256· URL/white    · Demangler /    (1–11)
+    InfoPlist.strings                                  XML + DER)     icon fix       Swift / .bndb
                                                                                      · Micro-IL /
                                                                                        Pseudo-C / CFG
                                │
                                ▼
-                Очистка подписи, мусора и артефактов чужих подписей
+              Clean old signatures, junk & foreign artifacts
               _CodeSignature · SC_Info · embedded.mobileprovision
            CodeResources · Library · Applications · DEBIAN · SignedByEsign
                                │
                                ▼
-       (Для .tipa опционально) Ad-Hoc подпись (XML + DER) всех Mach-O в .app
+       (Optional for .tipa) Ad-Hoc Sign (XML + DER) all Mach-Os in .app
                                │
                                ▼
-              Упаковка → Имя_v1.0_tweaked_icon_patched.ipa/.tipa
+              Repack → AppName_v1.0_tweaked_icon_patched.ipa/.tipa
                                │
                                ▼
-     (опционально) Share Sheet → SideStore / AltStore / TrollStore
+     (Optional) Share Sheet → SideStore / AltStore / TrollStore
                                │
                                ▼
-        Автоочистка: Temp_ipa/ (или ./tmp) и undo_log.json
+        Auto-cleanup: Temp_ipa/ (or ./tmp) and undo_log.json
 ```
 
 -----
 
-## 🗂 Структура проекта
+## 🗂 Project Structure
 
 ```text
 ipa_patcher/
-├── main.py                 # Главный оркестратор и интерактивное меню (1–21)
-├── web_transfer.py         # Защищённый Wi-Fi веб-сервер передачи файлов (PIN, бан-лист)
-├── utils.py                # Консольные утилиты, цветной вывод, логирование, проверка свободного места
-├── i18n.py                 # Менеджер интернационализации (автоопределение локали, конфиг, переводы)
-├── assets/                 # Постоянное хранилище субстратов (libsubstrate.dylib, libellekit.dylib, свои .dylib)
-├── locales/                # Файлы локализации (модульные JSON-словари для RU/EN)
-│   ├── en.json             # Базовые общие строки (EN)
-│   ├── ru.json             # Базовые общие строки (RU)
-│   ├── en_core.json        # Ядро, entitlements, подпись, иконки (EN)
-│   ├── ru_core.json        # Ядро, entitlements, подпись, иконки (RU)
-│   ├── en_explorer.json    # Файловый менеджер и базы данных SQLite (EN)
-│   ├── ru_explorer.json    # Файловый менеджер и базы данных SQLite (RU)
-│   ├── en_hex.json         # Hex-патчер, ARM64-дизассемблер, Recon, XREFs, утилиты IPA (EN)
-│   ├── ru_hex.json         # Hex-патчер, ARM64-дизассемблер, Recon, XREFs, утилиты IPA (RU)
+├── main.py                 # Main orchestrator & interactive menu (1–21)
+├── web_transfer.py         # Secure Wi-Fi HTTP file transfer server (PIN, blacklist)
+├── utils.py                # Console helpers, colored output, logging, disk space checks
+├── i18n.py                 # Internationalization manager (auto-detect locale, config, lookup)
+├── assets/                 # Persistent substrate storage (libsubstrate.dylib, libellekit.dylib, custom .dylib)
+├── locales/                # Localization bundles (modular JSON dictionaries for RU/EN)
+│   ├── en.json             # Base shared strings (EN)
+│   ├── ru.json             # Base shared strings (RU)
+│   ├── en_core.json        # Core, entitlements, signing, icons (EN)
+│   ├── ru_core.json        # Core, entitlements, signing, icons (RU)
+│   ├── en_explorer.json    # File manager & SQLite editor (EN)
+│   ├── ru_explorer.json    # File manager & SQLite editor (RU)
+│   ├── en_hex.json         # Hex patcher, ARM64 disassembler, Recon, XREFs, IPA utils (EN)
+│   ├── ru_hex.json         # Hex patcher, ARM64 disassembler, Recon, XREFs, IPA utils (RU)
 │   ├── ru_web.json         # Web Transfer (RU)
 │   └── en_web.json         # Web Transfer (EN)
 │
-├── core/                   # ЯДРО — вся логика модификации IPA/TIPA
+├── core/                   # CORE — all IPA/TIPA patching logic
 │   ├── __init__.py
-│   ├── constants.py        # Константы Mach-O (MH_PIE, DYLIB_CMD_TYPES, LC_*, FAT64), лимиты, VERSION
-│   ├── macho.py            # Парсер Mach-O/FAT64, LOAD/WEAK/REEXPORT/UPWARD, RPATH, ASLR (32-bit guard), Strip,
-│   │                       patch_min_os_version (LC_BUILD_VERSION), Ad-Hoc подпись (XML + ASN.1 DER)
-│   ├── substrate.py        # Перелинковка зависимостей Substrate/ElleKit на sb.dylib, проверка опасных вызовов
-│   ├── tweak_injector.py   # Мульти-инжектор твиков, распаковщик deb/ar/tar, выбор .appex, резолвер зависимостей
-│   ├── tweak_remover.py    # Глубокий анализ и удаление внедрённых твиков
-│   ├── zstd_lite.py        # Автономный Pure-Python декодер Zstandard (FSE, Хаффман, XXH64)
-│   ├── plist_editor.py     # Безопасное чтение/запись bplist и xml-plist, обновление локализованных InfoPlist.strings
-│   ├── entitlements.py     # Генератор entitlements.plist (включая TrollStore-флаги), парсер mobileprovision, извлечение прав из бинарника
-│   ├── advanced_patches.py # Понижение iOS (Plist + Mach-O), удаление плагинов, Watch и URL-схем
-│   ├── patch_strings.py    # In-place патчер бинарных C-строк через mmap
-│   ├── signature.py        # Удаление старых подписей и чужих артефактов, Share Sheet
-│   └── ipa_utils.py        # Потоковая распаковка/упаковка IPA/TIPA, мульти-пикер твиков и мобильные селекторы
+│   ├── constants.py        # Mach-O constants (MH_PIE, DYLIB_CMD_TYPES, LC_*, FAT64), limits, VERSION
+│   ├── macho.py            # Mach-O/FAT64 parser, LOAD/WEAK/REEXPORT/UPWARD, RPATH, ASLR (32-bit guard), Strip,
+│   │                       patch_min_os_version (LC_BUILD_VERSION), Ad-Hoc signing (XML + ASN.1 DER)
+│   ├── substrate.py        # Relinks Substrate/ElleKit dependencies to sb.dylib, scans suspicious calls
+│   ├── tweak_injector.py   # Multi-tweak injector, deb/ar/tar extractor, .appex selector, dependency resolver
+│   ├── tweak_remover.py    # Deep analysis & removal of injected tweaks
+│   ├── zstd_lite.py        # Standalone Pure-Python Zstandard decoder (FSE, Huffman, XXH64)
+│   ├── plist_editor.py     # Safe bplist/XML plist I/O, localized InfoPlist.strings updater
+│   ├── entitlements.py     # entitlements.plist generator (incl. TrollStore flags), mobileprovision & binary extractor
+│   ├── advanced_patches.py # Lower iOS (Plist + Mach-O), remove plugins, Watch & URL schemes
+│   ├── patch_strings.py    # In-place binary C-string patcher via mmap
+│   ├── signature.py        # Signature & foreign artifact cleaner, Share Sheet integration
+│   └── ipa_utils.py        # Streaming IPA/TIPA pack/unpack, multi-tweak picker & mobile file selectors
 │
-├── file_explorer/          # ФАЙЛОВЫЙ МЕНЕДЖЕР И БАЗЫ ДАННЫХ
+├── file_explorer/          # FILE MANAGER & DATABASES
 │   ├── __init__.py
-│   ├── browser.py          # Навигация по папкам .app, поиск файлов, фиксация изменений
-│   ├── file_actions.py     # Редактор текста/JSON, вызов редактора SQLite и Hex-патчера, редактор Pythonista, бэкапы
-│   ├── sqlite_tools.py     # Интерактивный редактор баз данных SQLite (.db, .sqlite, .sqlite3, sqlite_master)
-│   ├── macho_tools.py      # Mach-O Tools (1–11): зависимости, WEAK, LC_RPATH, ASLR (32-bit), Strip, Ad-Hoc, автооткат
-│   ├── plist_tools.py      # Интерактивный редактор ключей plist
-│   ├── text_viewer.py      # Детектор текста/бинарников и Hex-просмотрщик
-│   ├── backups.py          # Локальные бэкапы с возможностью отката и автооткатом повреждённых файлов
-│   ├── utils.py            # Утилиты файлового менеджера, форматирование размеров
-│   └── types.py            # Типы данных (BackupInfo, FileInfo, ChangeSummary)
+│   ├── browser.py          # .app directory navigation, file search, change summary tracking
+│   ├── file_actions.py     # Text/JSON editor, SQLite & Hex patcher launcher, Pythonista editor, backups
+│   ├── sqlite_tools.py     # Interactive SQLite database editor (.db, .sqlite, .sqlite3, sqlite_master)
+│   ├── macho_tools.py      # Mach-O Tools (1–11): dependencies, WEAK, LC_RPATH, ASLR (32-bit), Strip, Ad-Hoc, rollback
+│   ├── plist_tools.py      # Interactive plist key-value editor
+│   ├── text_viewer.py      # Text/binary detector & hex dump viewer
+│   ├── backups.py          # Local backups with restoration & auto-rollback on corruption
+│   ├── utils.py            # File manager helpers, size formatting
+│   └── types.py            # Data classes (BackupInfo, FileInfo, ChangeSummary)
 │
-├── hex_patcher/            # HEX-ПАТЧЕР, ARM64 РЕВЕРС-ИНЖИНИРИНГ И BINARYVIEW API
+├── hex_patcher/            # HEX PATCHER, ARM64 REVERSE ENGINEERING & BINARYVIEW API
 │   ├── __init__.py
-│   ├── interactive.py      # Мобильный CLI: поиск, контекст, замена строк, VA калькулятор,
-│   │                       ARM64-патчи, просмотр дизассемблера, Recon, XREFs, вызов REPL и плагинов
-│   ├── json_patcher.py     # Экспорт и импорт патчей в JSON
-│   ├── JSON_Patches/       # Папка с сохранёнными JSON-патчами
+│   ├── interactive.py      # Mobile CLI: search, context, string replace, VA calculator,
+│   │                       ARM64 patches, disassembler view, Recon, XREFs, REPL & plugin launcher
+│   ├── json_patcher.py     # JSON patch import/export
+│   ├── JSON_Patches/       # Saved JSON patch sets directory
 │   │
-│   ├── core/               # Движок поиска с масками, журнал транзакций (undo)
+│   ├── core/               # Mask search engine, transaction log (undo)
 │   │   ├── __init__.py
-│   │   ├── engine.py       # Движок патчинга
-│   │   ├── exceptions.py   # Исключения
-│   │   └── types.py        # Типы данных (PatchType, SearchMode, MachOInfo)
+│   │   ├── engine.py       # Patching engine
+│   │   ├── exceptions.py   # Custom exceptions
+│   │   └── types.py        # Data classes (PatchType, SearchMode, MachOInfo)
 │   │
-│   ├── analyzers/          # Анализаторы
+│   ├── analyzers/          # Analyzers
 │   │   ├── __init__.py
-│   │   ├── macho.py        # Анализ Mach-O: VA ↔ Offset, LC_SYMTAB, __stubs/__got (Chained Fixups & dyld_info),
-│   │   │                   __objc_classlist (классы/методы/ivars), __swift5_types, ObjC/CSTR строки, XREFs
-│   │   ├── arm64_disasm.py # Pure-Python ARM64 (AArch64) дизассемблер с аннотациями ADRP+ADD/LDR
-│   │   ├── demangler.py    # Pure-Python деманглер символов C++ (_Z / __Z) и Swift (_$s / $s)
-│   │   └── search.py       # Поиск с масками (MaskSearcher)
+│   │   ├── macho.py        # Mach-O analyzer: VA ↔ Offset, LC_SYMTAB, __stubs/__got (Chained Fixups & dyld_info),
+│   │   │                   __objc_classlist (classes/methods/ivars), __swift5_types, ObjC/CSTR strings, XREFs
+│   │   ├── arm64_disasm.py # Pure-Python ARM64 (AArch64) disassembler with ADRP+ADD/LDR annotations
+│   │   ├── demangler.py    # Pure-Python C++ (_Z / __Z) and Swift (_$s / $s) symbol demangler
+│   │   └── search.py       # Wildcard/mask search (MaskSearcher)
 │   │
-│   ├── scripting/          # Скриптинг, декомпилятор и движок анализа (Mini Binary Ninja)
+│   ├── scripting/          # Scripting, Decompiler & Analysis Engine (Mini Binary Ninja)
 │   │   ├── __init__.py
-│   │   ├── binary_view.py  # BinaryView (.bndb кэш), Function, BasicBlock, AppBundle,
-│   │   │                   ARM64-ассемблер (asm/patch_asm), Python-консоль и запуск .py-плагинов
-│   │   └── decompiler.py   # SSA MicroDecompiler (Micro-IL, доминаторы, циклы, jump-table, Pseudo-C, SVG/HTML CFG)
+│   │   ├── binary_view.py  # BinaryView (.bndb cache), Function, BasicBlock, AppBundle,
+│   │   │                   ARM64 assembler (asm/patch_asm), Python console & .py plugin runner
+│   │   └── decompiler.py   # SSA MicroDecompiler (Micro-IL, dominators, loops, jump-table, Pseudo-C, SVG/HTML CFG)
 │   │
-│   ├── managers/           # Менеджеры
+│   ├── managers/           # Managers
 │   │   ├── __init__.py
-│   │   ├── backup.py       # Бэкапы hex-патчера
-│   │   └── undo.py         # Откат изменений (undo_log.json)
+│   │   ├── backup.py       # Hex patcher backups
+│   │   └── undo.py         # Undo manager (undo_log.json)
 │   │
-│   └── utils/              # Утилиты
+│   └── utils/              # Utilities
 │       ├── __init__.py
-│       └── hex_utils.py    # Парсинг и конвертация HEX, ниббл-маски
+│       └── hex_utils.py    # HEX parsing/conversion, nibble masks
 │
-└── icon_tools/             # РАБОТА С ИКОНКАМИ
+└── icon_tools/             # ICON TOOLS
     ├── __init__.py
-    ├── icon_manager.py     # Гибридный пайплайн замены иконки
-    ├── icon_analyzer.py    # Анализ иконок, автоинкремент сборки
-    ├── icon_generator.py   # Генератор сетки разрешений под iPhone и iPad
-    └── boms_editor.py      # In-place маскирование токенов B-дерева Assets.car
+    ├── icon_manager.py     # Hybrid icon replacement pipeline
+    ├── icon_analyzer.py    # Icon discovery & build version auto-increment
+    ├── icon_generator.py   # iPhone & iPad icon resolution generator
+    └── boms_editor.py      # In-place Assets.car B-tree token masking
 ```
 
-Рабочее пространство `~/Documents/IPA_Workspace/`:
-- `Patched_ipa/` — собранные `.ipa`/`.tipa` и журнал `changelog.json`
-- `Backups/` — резервные копии бинарников и `Backups_info_plist/`
+Workspace directory `~/Documents/IPA_Workspace/`:
+- `Patched_ipa/` — output `.ipa`/`.tipa` builds and `changelog.json`
+- `Backups/` — binary backups and `Backups_info_plist/`
 - `Logs_patcher/` — `patcher.log`
-- `Scripts/` — пользовательские `.py`-плагины для `BinaryView`
-- `BNDB_Cache/` — SQLite-кэш анализа `.bndb` (символы, типы, пользовательские имена и комментарии)
-- `Temp_ipa/` — временная папка распаковки в Pythonista (удаляется при выходе; на других платформах используется `./tmp`)
-- `config.json` — сохранённый язык интерфейса
+- `Scripts/` — custom `.py` plugins for `BinaryView`
+- `BNDB_Cache/` — SQLite `.bndb` analysis cache (symbols, types, user renames & comments)
+- `Temp_ipa/` — temporary extraction folder in Pythonista (auto-deleted on exit; outside Pythonista `./tmp` is used)
+- `config.json` — saved UI language
 
-Дополнительные папки `web_transfer.py`:
-- `~/Documents/IPA_Patcher_Files/` — файлы, загруженные по Wi-Fi
+Additional `web_transfer.py` folders:
+- `~/Documents/IPA_Patcher_Files/` — files uploaded over Wi-Fi
 - `~/Documents/IPA_Patcher_Logs/` — `web_transfer.log`, `audit.log`, `blacklist.json`
 
 -----
 
-## 🚀 Установка
+## 🚀 Installation
 
 ### 📱 iPhone / iPad — Pythonista 3
 
-1. Установи [Pythonista 3](https://apps.apple.com/app/pythonista-3/id1085978097) из App Store.
-2. Скопируй все файлы проекта (включая папки `core/`, `file_explorer/`, `hex_patcher/`, `icon_tools/`, `locales/` и `assets/`) в **Pythonista → Documents**.
-3. Открой `main.py` и нажми ▶ **Run** (для передачи файлов по Wi-Fi можно запустить `web_transfer.py`). Внешние модули не требуются.
+1. Install [Pythonista 3](https://apps.apple.com/app/pythonista-3/id1085978097) from the App Store.
+2. Copy all project files (including `core/`, `file_explorer/`, `hex_patcher/`, `icon_tools/`, `locales/`, and `assets/`) into **Pythonista → Documents**.
+3. Open `main.py` and press ▶ **Run** (or run `web_transfer.py` for Wi-Fi file uploads). No external modules required.
 
 ### 📱 iPhone / iPad — a-Shell mini
 
-1. Установи [a-Shell mini](https://apps.apple.com/app/a-shell-mini/id1543537943) из App Store.
-2. Открой a-Shell mini и перейди в папку Documents: `cd ~/Documents`.
-3. Скопируй все файлы проекта в эту папку.
-4. Перейди в папку проекта и запусти скрипт:
+1. Install [a-Shell mini](https://apps.apple.com/app/a-shell-mini/id1543537943) from the App Store.
+2. Open a-Shell mini and navigate to Documents: `cd ~/Documents`.
+3. Copy all project files into this folder.
+4. Enter the project directory and run the script:
 
 ```bash
 cd ipa_patcher
@@ -342,274 +342,274 @@ python3 main.py
 ```bash
 git clone https://github.com/andreygirin144-netizen/IPA-Patcher-Lite.git
 cd IPA-Patcher-Lite/ipa_patcher
-pip install Pillow   # опционально, для качественного Lanczos-ресайза иконок
+pip install Pillow   # optional, for high-quality Lanczos icon resizing
 python3 main.py
 ```
 
-> Если Pillow не установлен, скрипт автоматически переходит на прямое байтовое копирование иконок.
+> If Pillow is not installed, the script automatically falls back to direct byte-copying for icons.
 >
-> Share Sheet (прямая установка через SideStore/AltStore/TrollStore) и встроенный просмотр CFG в `ui.WebView` доступны только в Pythonista на iOS/iPadOS. На остальных платформах скрипт сохраняет готовые файлы (`.ipa`, `.tipa`, `*_cfg.html`) на диск.
+> Share Sheet (direct export to SideStore/AltStore/TrollStore) and built-in `ui.WebView` CFG display are only available in Pythonista on iOS/iPadOS. On other platforms, output files (`.ipa`, `.tipa`, `*_cfg.html`) are saved to disk.
 
 -----
 
-## 🕹 Использование
+## 🕹 Usage
 
 ### Pythonista 3 (iOS/iPadOS)
 
-1. Открой `main.py` в Pythonista и нажми **▶ Run**.
-2. Выбери `.ipa` или `.tipa` через системный файловый пикер.
-3. Пройдись по пунктам меню (имя, версия, иконка, файловый шеринг, твики, удаление твиков, Mach-O патчи / Ad-Hoc, entitlements, расширенные патчи, Hex-патчер / ARM64-дизассемблер / `BinaryView`, файловый менеджер и базы данных и т.д.).
-4. Выбери **9 — Применить изменения и собрать IPA/TIPA**, подтверди сводку изменений.
-5. Готовый файл появится в `~/Documents/IPA_Workspace/Patched_ipa/`.
-6. Для `.tipa` скрипт предложит выполнить Ad-Hoc подпись всех бинарников и затем установку через TrollStore; для `.ipa` — через SideStore/AltStore.
+1. Open `main.py` in Pythonista and tap **▶ Run**.
+2. Pick an `.ipa` or `.tipa` via the native file picker.
+3. Walk through the menu options (name, version, icon, file sharing, tweaks, tweak removal, Mach-O patches / Ad-Hoc, entitlements, advanced patches, Hex Patcher / ARM64 disassembler / `BinaryView`, file manager & databases, etc.).
+4. Choose **9 — Apply changes and build IPA/TIPA** and confirm the summary.
+5. The output file is saved in `~/Documents/IPA_Workspace/Patched_ipa/`.
+6. For `.tipa`, the script offers to Ad-Hoc sign all binaries and then install via TrollStore; for `.ipa`, via SideStore/AltStore.
 
 ### a-Shell mini (iOS/iPadOS)
 
-1. Открой a-Shell mini, перейди в папку с проектом и запусти `python3 main.py`.
-2. Заранее скопируй `.ipa` / `.tipa` (и другие нужные файлы — иконки, твики) в папку `~/Documents/tmp` (в Файлах: **На iPhone ▸ a-Shell ▸ tmp**), `~/Documents/IPA_Patcher_Files/` (от `web_transfer.py`) или в рабочую временную папку `Temp_ipa/` / `./tmp` — скрипт покажет их пронумерованным списком. Либо введи полный путь вручную.
-3. Пройди по пунктам меню, используя цифровые клавиши и ввод.
-4. Готовый файл сохранится в `~/Documents/IPA_Workspace/Patched_ipa/`.
+1. Open a-Shell mini, `cd` into the project directory, and run `python3 main.py`.
+2. Place your `.ipa` / `.tipa` (and icons/tweaks) in `~/Documents/tmp` (in Files: **On My iPhone ▸ a-Shell ▸ tmp**), `~/Documents/IPA_Patcher_Files/` (from `web_transfer.py`), or `Temp_ipa/` / `./tmp` — the script will list them in a numbered menu. Alternatively, enter the full path manually.
+3. Navigate the interactive menu using numbers and text prompts.
+4. The output file is saved in `~/Documents/IPA_Workspace/Patched_ipa/`.
 
-> Поиск входных пакетов приоритетно идёт в доступной пользователю папке `~/Documents/tmp` и `~/Documents/IPA_Patcher_Files`, что исключает ошибки доступа к системной `/tmp`.
+> Input package discovery prioritizes user-accessible `~/Documents/tmp` and `~/Documents/IPA_Patcher_Files`, avoiding sandbox permission errors on system `/tmp`.
 
 ### macOS / Linux / Windows
 
 ```bash
 python3 main.py
-# → введи путь к .ipa или .tipa файлу (или выбери из списка найденных)
-# → пройди интерактивное меню
-# → результат сохранится в ~/Documents/IPA_Workspace/Patched_ipa/
+# → enter path to .ipa or .tipa (or select from the detected list)
+# → walk through the interactive menu
+# → output is saved to ~/Documents/IPA_Workspace/Patched_ipa/
 ```
 
-Логи всех операций пишутся в `~/Documents/IPA_Workspace/Logs_patcher/patcher.log`.
+Logs of all operations are written to `~/Documents/IPA_Workspace/Logs_patcher/patcher.log`.
 
 -----
 
-## 📋 Меню редактирования
+## 📋 Edit Menu
 
 ```text
 =================================================
-      IPA PATCHER LITE - Интерактивное меню
+      IPA PATCHER LITE - Interactive Menu
 =================================================
-1. Изменить имя приложения
-2. Изменить версию
-3. Изменить номер сборки
-4. Изменить Bundle ID
-5. Включить файловый шеринг
-6. Заменить иконку
-7. Инъекция твиков (.dylib, .zip, .deb, .tar, .lzma, .xz, .zst)
-8. Файловый менеджер (просмотр/редактирование файлов .app)
-9. Применить изменения и собрать IPA/TIPA
-10. Тип пути: @executable_path / @rpath / @loader_path
-11. Субстрат: [Авто / Выбор из assets / Без субстрата]
-12. Расширенное редактирование Info.plist (JSON)
-13. Настроить права (Entitlements)
-14. Расширенные патчи (понижение iOS, удаление плагинов и ограничений)
-15. Hex патчер (замена строк/HEX, ARM64 RE, BinaryView)
-16. Прореживание бинарника (удаление 32-битных архитектур)
-17. Восстановить из резервных копий (Info.plist + бинарники)
-18. Язык / Language: [RU / EN]
-19. Формат сборки: [IPA / TIPA (TrollStore)]
-20. Глубокий анализ и удаление твиков
-21. Mach-O патчи (удаление ASLR / strip подписи / Ad-Hoc)
-0. Выход без сохранения
+1. Change app name
+2. Change version
+3. Change build number
+4. Change Bundle ID
+5. Enable file sharing
+6. Replace icon
+7. Inject tweaks (.dylib, .zip, .deb, .tar, .lzma, .xz, .zst)
+8. File manager (browse/edit .app files)
+9. Apply changes and build IPA/TIPA
+10. Path type: @executable_path / @rpath / @loader_path
+11. Substrate: [Auto / Pick from assets / No substrate]
+12. Advanced Info.plist editing (JSON)
+13. Configure entitlements
+14. Advanced patches (lower iOS, remove plugins & limits)
+15. Hex patcher (string/HEX replacement, ARM64 RE, BinaryView)
+16. Thin binary (remove 32-bit architectures)
+17. Restore from backups (Info.plist + binaries)
+18. Language / Язык: [EN / RU]
+19. Output format: [IPA / TIPA (TrollStore)]
+20. Deep analyze & remove injected tweaks
+21. Mach-O patches (remove ASLR / strip signature / Ad-Hoc)
+0. Exit without saving
 ```
 
-| № | Пункт | Что делает |
+| # | Option | What It Does |
 | :--- | :--- | :--- |
-| 1 | Имя приложения | Меняет `CFBundleDisplayName` и `CFBundleName` + опциональное обновление локализованных имён в `*.lproj/InfoPlist.strings` |
-| 2 | Версия | Меняет `CFBundleShortVersionString`; на выбор — безопасная замена (только `Info.plist`) или глубокая (во всех файлах пакета) |
-| 3 | Номер сборки | Меняет `CFBundleVersion` |
-| 4 | Bundle ID | Меняет `CFBundleIdentifier` каскадно (основной `Info.plist`, `PlugIns/*.appex`, `Watch/*.app`); аналогично версии — безопасный или глубокий режим |
-| 5 | Файловый шеринг | Выбор из 3 режимов: старый, современный, гибридный |
-| 6 | Замена иконки | Подменю из 5 методов замены |
-| 7 | Инъекция твиков | Проверяет шифрование → **мульти-выбор файлов** (`.dylib`/`.deb`/`.zst`/архивы) → выбор пути, **типа команды** (`LOAD`/`WEAK`/`REEXPORT`/`UPWARD`) и **целей `.appex`** → инъекция |
-| 8 | Файловый менеджер | Интерактивный просмотр и редактирование файлов `.app`, работа с Mach-O (1–11), plist/JSON, встроенный редактор баз данных SQLite, бэкапы |
-| 9 | Применить изменения и собрать IPA/TIPA | Показывает полную сводку (старое → новое) и текущую версию сборки, запускает упаковку в нужном формате (для `.tipa` предлагает Ad-Hoc подпись) |
-| 10 | Тип пути | Переключает `@executable_path` / `@rpath` / `@loader_path` для инъектируемых библиотек |
-| 11 | Субстрат | Менеджер субстратов: **авто**, **выбор из `assets/`**, **импорт своего субстрата / ElleKit** (`i`), **без субстрата** (`n`), **удаление `sb.dylib`** (`d`) |
-| 12 | Расширенное редактирование (JSON) | Выгружает весь `Info.plist` в JSON, позволяет править его целиком и применяет обратно (отслеживая изменения Bundle ID, версии, имени, сборки и `MinimumOSVersion`) |
-| 13 | Настроить права (Entitlements) | Генерирует `entitlements.plist` с учётом типа Apple ID (Free / Paid), JIT, TrollStore-флагов для `.tipa` и автоизвлечением прав из `LC_CODE_SIGNATURE` |
-| 14 | Расширенные патчи | Понижение iOS (**Info.plist + Mach-O `LC_BUILD_VERSION`**), снятие ограничений по устройствам, удаление Plugins/Watch/URL-схем, фикс белой иконки |
-| 15 | Hex патчер | Встроенный Hex-редактор: поиск/замена HEX/строк/масок, дамп, семантические карточки, калькулятор `VA ↔ Offset`, ARM64-пресеты, **ARM64-дизассемблер**, **C++/Swift-деманглер**, **Recon**, **XREFs**, **Python-консоль `BinaryView` (`.bndb` кэш / `Micro-IL` / `CFG` HTML-граф / `Pseudo-C` / ARM64-ассемблер)** и **плагины** |
-| 16 | Прореживание бинарника | Удаляет ARMv7/v7s из FAT/FAT64-бинарника, оставляя ARM64/ARM64e |
-| 17 | Восстановление из резервных копий | Восстанавливает `Info.plist` и бинарники из бэкапов |
-| 18 | Язык / Language | Мгновенное переключение интерфейса между русским и английским языками |
-| 19 | Формат сборки | Переключение между обычным `.ipa` и пакетом `.tipa` (TrollStore) «на лету» |
-| 20 | Глубокий анализ и удаление твиков | Сканирует бинарники на хуки, позволяет выборочно удалить внедрённые твики, orphan-субстраты и сопутствующие файлы |
-| 21 | Mach-O патчи | Быстрые патчи главного бинарника: **удаление ASLR (`MH_PIE`, только 32-bit)**, **Strip подписи (`LC_CODE_SIGNATURE`)**, **Ad-Hoc подпись (XML + DER entitlements)** по главному бинарнику и всему `.app` |
-| 0 | Выход без сохранения | Завершает работу без изменений (при наличии изменений выводит сводку и запрашивает подтверждение) |
+| 1 | Change app name | Updates `CFBundleDisplayName` & `CFBundleName` + optional update of localized names in `*.lproj/InfoPlist.strings` |
+| 2 | Change version | Updates `CFBundleShortVersionString`; choose safe mode (`Info.plist` only) or deep mode (across all bundle files) |
+| 3 | Change build number | Updates `CFBundleVersion` |
+| 4 | Change Bundle ID | Cascades `CFBundleIdentifier` (`Info.plist`, `PlugIns/*.appex`, `Watch/*.app`); safe or deep mode |
+| 5 | Enable file sharing | Choose from 3 modes: legacy, modern, hybrid |
+| 6 | Replace icon | Submenu with 5 replacement methods |
+| 7 | Inject tweaks | Checks encryption → **multi-file picker** (`.dylib`/`.deb`/`.zst`/archives) → select path prefix, **load command type** (`LOAD`/`WEAK`/`REEXPORT`/`UPWARD`), and **target `.appex`** → inject |
+| 8 | File manager | Interactive `.app` browser & editor, Mach-O Tools (1–11), plist/JSON, built-in SQLite database editor, backups |
+| 9 | Apply changes and build IPA/TIPA | Shows full change summary (old → new) and current build version, packs in the chosen format (offers Ad-Hoc signing for `.tipa`) |
+| 10 | Path type | Switches `@executable_path` / `@rpath` / `@loader_path` for injected libraries |
+| 11 | Substrate | Substrate manager: **auto**, **pick from `assets/`**, **import custom substrate / ElleKit** (`i`), **no substrate** (`n`), **delete `sb.dylib`** (`d`) |
+| 12 | Advanced Info.plist (JSON) | Exports full `Info.plist` to JSON, lets you edit it completely, and applies changes back (tracking Bundle ID, version, name, build, and `MinimumOSVersion`) |
+| 13 | Configure entitlements | Generates `entitlements.plist` for Free/Paid Apple ID, JIT, TrollStore `.tipa` flags, and auto-extraction from `LC_CODE_SIGNATURE` |
+| 14 | Advanced patches | Lower iOS (**Info.plist + Mach-O `LC_BUILD_VERSION`**), remove device limits, remove Plugins/Watch/URL schemes, white icon fix |
+| 15 | Hex patcher | Built-in Hex Editor: HEX/string/mask search & replace, dump, semantic cards, `VA ↔ Offset`, ARM64 presets, **ARM64 Disassembler**, **C++/Swift Demangler**, **Recon**, **XREFs**, **Python Console `BinaryView` (`.bndb` cache / `Micro-IL` / `CFG` HTML graph / `Pseudo-C` / ARM64 assembler)**, and **plugins** |
+| 16 | Thin binary | Removes ARMv7/v7s from FAT/FAT64 binary, keeping ARM64/ARM64e |
+| 17 | Restore from backups | Restores `Info.plist` and binaries from backups |
+| 18 | Language / Язык | Instant UI language toggle between English and Russian |
+| 19 | Output format | Switch between standard `.ipa` and `.tipa` (TrollStore) on the fly |
+| 20 | Deep analyze & remove tweaks | Scans binaries for hooks, selectively removes injected tweaks, orphan substrates, and associated files |
+| 21 | Mach-O patches | Quick patches on main executable: **remove ASLR (`MH_PIE`, 32-bit only)**, **Strip signature (`LC_CODE_SIGNATURE`)**, **Ad-Hoc sign (XML + DER entitlements)** on main binary or entire `.app` |
+| 0 | Exit without saving | Exits without saving (displays summary and asks confirmation if changes were made) |
 
-Перед сборкой скрипт всегда показывает **полную сводку изменений** и запрашивает финальное подтверждение.
+Before building, the script always prints a **full summary of changes** and asks for final confirmation.
 
 -----
 
-## 📁 Файловый шеринг: 3 режима
+## 📁 File Sharing: 3 Modes
 
-Пункт `5` открывает выбор из трёх стратегий:
+Option `5` offers three strategies:
 
-| № | Режим | Что включается |
+| # | Mode | Keys Enabled |
 | :--- | :--- | :--- |
-| 1 | **Старый** | Только `UIFileSharingEnabled` — классический доступ к папке `Documents` приложения через iTunes/Finder |
-| 2 | **Современный (iOS 14+)** | Только `LSSupportsOpeningDocumentsInPlace` — открытие документов на месте через приложение «Файлы» |
-| 3 | **Гибридный (рекомендуется)** | Оба ключа одновременно — максимальная совместимость со старыми и новыми версиями iOS |
+| 1 | **Legacy** | `UIFileSharingEnabled` only — classic iTunes/Finder `Documents` access |
+| 2 | **Modern (iOS 14+)** | `LSSupportsOpeningDocumentsInPlace` only — open documents in place via the iOS Files app |
+| 3 | **Hybrid (recommended)** | Both keys enabled — maximum compatibility across older and newer iOS versions |
 
-Независимо от режима всегда дополнительно включается `UISupportsDocumentBrowser`, который делает папку приложения видимой в системном браузере файлов — без этого ключа приложение может не отображаться в списке «На iPhone» даже с включённым шерингом.
+Regardless of the selected mode, `UISupportsDocumentBrowser` is always enabled so the app's folder shows up in the system Files browser — without it, iOS may hide the app folder under "On My iPhone" even when sharing is enabled.
 
-При выборе конкретного режима «лишний» ключ из другого режима удаляется из `Info.plist`, если он там был, — переключение между режимами при повторном патче происходит чисто, без накопления неиспользуемых ключей.
+When switching modes on an already-patched app, the redundant key from the other mode is removed from `Info.plist` to keep the configuration clean.
 
 -----
 
-## 🖼️ Замена иконки: 5 методов
+## 🖼️ Icon Replacement: 5 Methods
 
-Пункт `6` открывает выбор из пяти стратегий (`icon_tools/icon_manager.py`, `icon_generator.py`, `boms_editor.py`). Поддерживаются только PNG-файлы в качестве источника.
+Option `6` offers five strategies (`icon_tools/icon_manager.py`, `icon_generator.py`, `boms_editor.py`). Only PNG source files are supported.
 
-| № | Метод | Что происходит |
+| # | Method | What Happens |
 | :--- | :--- | :--- |
-| 1 | **Гибридный (рекомендуется)** | Последовательно: обработка всех бандлов (главный + `.appex` / `Watch` / виджеты) → стандартная файловая замена существующих иконок → маскировка токенов в `Assets.car` → legacy loose-метод с очисткой современных ключей `CFBundleIcons`. `Assets.car` остаётся на месте — приложение не падает из-за отсутствующих ресурсов |
-| 2 | **Только маскировка Assets.car** | Патчит только бинарный BOM-индекс (`patch_boms_icon`), без замены файлов иконок — самый безопасный, но менее надёжный способ заставить iOS не использовать кэш |
-| 3 | **Только loose-иконки** | Генерирует полный набор PNG нужных размеров (`generate_loose_icons`) и переписывает `CFBundleIcons*` / `CFBundleIconFiles` в `Info.plist`, чтобы iOS брала иконки из файлов, а не из `Assets.car` |
-| 4 | **Только стандартная замена** | Ищет существующие файлы иконок по именам из `Info.plist` и подменяет их напрямую (`replace_icon_standard`) |
-| 5 | **Удалить Assets.car** | ⚠️ Требует отдельного подтверждения — на iOS/iPadOS 15+ приложение может крашиться при запуске без `Assets.car` |
+| 1 | **Hybrid (recommended)** | Sequential pipeline: processes all bundles (main + `.appex` / `Watch` / widgets) → standard file replacement of existing icons → masks tokens in `Assets.car` → legacy loose-icon layout wiping modern `CFBundleIcons` keys. `Assets.car` stays intact so the app never crashes from missing resources |
+| 2 | **Mask Assets.car only** | Patches only the binary BOM index (`patch_boms_icon`) without replacing icon files — safest, though less aggressive at forcing iOS to bypass cache |
+| 3 | **Loose icons only** | Generates a full set of PNG sizes (`generate_loose_icons`) and rewrites `CFBundleIcons*` / `CFBundleIconFiles` in `Info.plist` so iOS loads loose files instead of `Assets.car` |
+| 4 | **Standard replacement only** | Locates existing icon files referenced in `Info.plist` and replaces them directly (`replace_icon_standard`) |
+| 5 | **Remove Assets.car** | ⚠️ Requires extra confirmation — iOS/iPadOS 15+ apps may crash on launch if `Assets.car` is missing |
 
-**Как работает анализ (`icon_tools/icon_analyzer.py`):**
+**How analysis works (`icon_tools/icon_analyzer.py`):**
 
-- Извлекает имена иконок из `CFBundleIcons`, `CFBundleIcons~ipad`, легаси `CFBundleIconFiles` и `CFBundleIconName`.
-- Строит полный список возможных вариантов имён (`@2x` / `@3x`, `~iphone` / `~ipad`, стандартные `AppIcon*` / `Icon*`, `iTunesArtwork`) и сканирует директорию `.app` на совпадения regex-паттерном.
-- При наличии **Pillow** — ресайзит источник под нужный размер (LANCZOS/ANTIALIAS в зависимости от версии) и квантует мелкие иконки (≤40×40) до 128 цветов; без Pillow — прямое копирование оригинала без ресайза и без ошибки.
-- После успешной замены **автоматически увеличивает `CFBundleVersion`** на 1 (`increment_bundle_version`), чтобы SpringBoard сбросил кэш иконок.
+- Extracts icon names from `CFBundleIcons`, `CFBundleIcons~ipad`, legacy `CFBundleIconFiles`, and `CFBundleIconName`.
+- Builds a comprehensive list of filename variants (`@2x` / `@3x`, `~iphone` / `~ipad`, standard `AppIcon*` / `Icon*`, `iTunesArtwork`) and regex-scans the `.app` directory.
+- When **Pillow** is available — resizes the source PNG to exact dimensions (LANCZOS/ANTIALIAS depending on Pillow version) and quantizes small icons (≤40×40) to 128 colors; without Pillow — falls back cleanly to direct copying without errors.
+- Automatically **increments `CFBundleVersion`** by 1 (`increment_bundle_version`) after replacement to force SpringBoard to flush its icon cache.
 
-**Маскировка Assets.car (`icon_tools/boms_editor.py`):**
+**Assets.car masking (`icon_tools/boms_editor.py`):**
 
-Файл `Assets.car` — это `BOMStore`-контейнер (Bill of Materials), внутри которого находятся индексные ключи вида `CFBundleIconFiles`, `AppIcon-` и т.д. Модуль ищет эти ключи побайтово (включая имена из `Info.plist`) и заменяет их на строки **той же длины** (`XFBundleIconFiles`, `XppIcon-`, `Jcon*` и т.п.), не трогая остальную структуру файла. Это «отключает» привязку системы к закэшированным иконкам внутри `Assets.car`, не удаляя сам файл и не ломая остальные ресурсы (шрифты, изображения интерфейса и т.д.).
+`Assets.car` is a `BOMStore` (Bill of Materials) container storing index keys like `CFBundleIconFiles`, `AppIcon-`, etc. This module searches for these keys byte-for-byte (including custom names from `Info.plist`) and masks them with **equal-length** strings (`XFBundleIconFiles`, `XppIcon-`, `Jcon*`, etc.) without disturbing the rest of the archive. This breaks iOS's lookup into cached icons inside `Assets.car` while keeping fonts, UI assets, and other resources completely intact.
 
 -----
 
-## 💉 Инъекция твиков подробно
+## 💉 Tweak Injection in Detail
 
-### Поддерживаемые форматы и мульти-инъекция
+### Supported Formats & Multi-Injection
 
-В пункте `7` работает функция `pick_tweak_files()`, позволяющая выбрать за один проход **как один файл, так и сразу несколько пакетов** (например, основной твик `.deb` + библиотеку-зависимость `.deb`/`.dylib`). В консоли поддерживаются номера через пробел (`1 3`), диапазоны (`1-3`) и `all`; в Pythonista — диалог с добавлением следующих файлов.
+Option `7` uses `pick_tweak_files()`, letting you select **one or multiple tweak packages in a single pass** (e.g., main tweak `.deb` + dependency `.deb`/`.dylib`). In CLI mode, space-separated numbers (`1 3`), ranges (`1-3`), and `all` are supported; in Pythonista, a prompt allows adding more files sequentially.
 
-| Формат | Обработка |
+| Format | Handling |
 | :--- | :--- |
-| `.dylib` | Проверяются заголовки Mach-O (`verify_dylib_headers`): magic-число, разрядность, наличие ARM64/ARM64e-среза; 32-битные файлы отклоняются; при неудачной проверке запрашивается подтверждение «на свой риск». Инъекция выполняется сразу, без архивации |
-| `.zip` | Распаковывается стандартным `zipfile` с фильтрацией путей на traversal и безопасным восстановлением симлинков; если внутри одна папка — она становится корнем поиска |
-| `.deb` | Встроенный парсер `ar` (на macOS/Linux — через утилиту `ar`, на iOS/Windows — чистый Python). Затем рекурсивно извлекаются `control.tar.*` и `data.tar.{gz,xz,lzma,zst}` |
-| `.tar`, `.tgz`, `.gz`, `.xz`, `.lzma`, `.zst` | Через `tarfile` с проверкой путей и корректным разрешением символических ссылок; `.zst` — через `zstd_lite.py`; на iOS для `.xz`/`.lzma` при отсутствии `_lzma` используется фолбэк через `libarchive.2.dylib` |
+| `.dylib` | Validates Mach-O headers (`verify_dylib_headers`): magic bytes, bitness, ARM64/ARM64e slice presence; 32-bit files are rejected; asks "at your own risk" confirmation if invalid. Injected directly without extraction |
+| `.zip` | Extracted with standard `zipfile`, path-traversal filtering, and safe symlink restoration; if a single directory is inside, it becomes the search root |
+| `.deb` | Built-in `ar` parser (native `ar` CLI on macOS/Linux; pure Python on iOS/Windows). Recursively extracts `control.tar.*` and `data.tar.{gz,xz,lzma,zst}` |
+| `.tar`, `.tgz`, `.gz`, `.xz`, `.lzma`, `.zst` | Extracted via `tarfile` with path checks and safe symlink resolution; `.zst` via `zstd_lite.py`; on iOS, `.xz`/`.lzma` automatically falls back to `libarchive.2.dylib` if `_lzma` is missing |
 
-### Выбор типа команды загрузки и целей среди `.appex`
+### Load Command Type & Selective `.appex` Targeting
 
-* **Тип Mach-O команды (`cmd_type`):** прямо перед инъекцией можно выбрать нужный тип:
-  1. `LC_LOAD_DYLIB` — стандартная обязательная загрузка (по умолчанию).
-  2. `LC_LOAD_WEAK_DYLIB` — слабая загрузка (приложение не упадёт на старте, если библиотека не будет найдена).
-  3. `LC_REEXPORT_DYLIB` — реэкспорт символов.
-  4. `LC_LOAD_UPWARD_DYLIB` — upward-зависимость.
-* **Выборочная инъекция в расширения (`PlugIns/*.appex`):** если у приложения есть расширения (виджеты, NotificationService и т. д.), скрипт спрашивает:
-  1. Только в основной бинарник (рекомендуется для стабильности, чтобы тяжёлые твики не падали в лимите памяти виджетов/уведомлений).
-  2. В основной бинарник + во все `.appex`.
-  3. Выбрать конкретные `.appex` вручную по номерам.
+* **Mach-O Load Command Type (`cmd_type`):** choose before injecting:
+  1. `LC_LOAD_DYLIB` — standard required load (default).
+  2. `LC_LOAD_WEAK_DYLIB` — weak load (won't crash on launch if the library is missing).
+  3. `LC_REEXPORT_DYLIB` — re-export symbols.
+  4. `LC_LOAD_UPWARD_DYLIB` — upward load dependency.
+* **Selective App Extension Injection (`PlugIns/*.appex`):** if extensions exist, choose:
+  1. Main executable only (safer for widgets and notification extensions with tight RAM limits).
+  2. Main executable + all `.appex` extensions.
+  3. Pick specific `.appex` extensions manually by number.
 
-### Что и как ищется внутри архивов
+### What Gets Extracted & How
 
-1. **`Library/MobileSubstrate/DynamicLibraries/`** (и `var/jb/Library/MobileSubstrate/DynamicLibraries/`) — основной путь поиска `.dylib`; корректно разрешает симлинки, если найдена ссылка вместо файла.
-2. Если такой папки нет — поиск `.dylib` идёт рекурсивно по всему архиву (включая rootless-пути `var/jb/usr/lib/`, `usr/lib/`, `opt/tweak/`, `Frameworks/` и ElleKit).
-3. **`Library/Frameworks/*.framework`** (и `var/jb/Library/Frameworks/`) копируются целиком (с fallback-поском по всему дереву).
-4. Для `.deb` дополнительно разбирается `DEBIAN/control` — из поля `Depends:` резолвятся зависимости (сначала как `.dylib`, потом как `.framework`) и подтягиваются, если найдены в архиве.
-5. Любые `*.bundle`-директории из `Application Support`, `DynamicLibraries` и `PreferenceBundles` копируются в `Frameworks/` как есть (ресурсы твика).
-6. Папки `Applications/`, `DEBIAN/` и `var/jb/Applications/` удаляются как непригодные для пользовательского приложения.
-7. Все найденные `.dylib` и `.framework` из нескольких выбранных архивов дедуплицируются по имени и вшиваются за один общий проход.
+1. **`Library/MobileSubstrate/DynamicLibraries/`** (and `var/jb/Library/MobileSubstrate/DynamicLibraries/`) — primary search path for `.dylib` tweaks; resolves symlinks safely.
+2. If absent — recursively searches the archive for `.dylib` files (including rootless paths `var/jb/usr/lib/`, `usr/lib/`, `opt/tweak/`, `Frameworks/`, and ElleKit).
+3. **`Library/Frameworks/*.framework`** (and `var/jb/Library/Frameworks/`) are copied intact.
+4. For `.deb`, parses `DEBIAN/control` (`Depends:`) and resolves bundled dependencies (`.dylib` and `.framework`) if present in the archive.
+5. Any `*.bundle` directories from `Application Support`, `DynamicLibraries`, and `PreferenceBundles` are copied into `Frameworks/` intact (tweak resources).
+6. Folders `Applications/`, `DEBIAN/`, and `var/jb/Applications/` are removed as irrelevant for jailed app bundles.
+7. All discovered `.dylib` and `.framework` items across multiple selected packages are deduplicated by name and injected in one pass.
 
-### Пайплайн инъекции
+### Injection Pipeline
 
-1. **Проверка шифрования** — читается `cryptid` в `LC_ENCRYPTION_INFO(_64)`; если приложение зашифровано (FairPlay), инъекция блокируется.
-2. Проверка, что главный исполняемый файл (`CFBundleExecutable`) — валидный Mach-O с поддерживаемой архитектурой (ARM64/ARM64e; чистый ARMv7/v7s отклоняется).
-3. Если бинарник FAT — он автоматически утоньшается до arm64-среза (`thin_binary_to_arm64`).
-4. Создаётся `Frameworks/`, туда копируются найденные `.dylib` / `.framework` / `.bundle` из всех выбранных твиков; для каждого файла проверяются подозрительные системные вызовы и патчатся пути к CydiaSubstrate на `sb.dylib`.
-5. Суммарно оценивается количество модулей по всем пакетам (`count_modules_in_tweak`) и заранее проверяется, хватит ли места в заголовке Mach-O под нужные load-команды (`check_header_space`).
-6. В главный бинарник добавляются `LC_RPATH` для `@executable_path/` и `@executable_path/Frameworks/`.
-7. Если субстрат включён — `libsubstrate.dylib` / `libellekit.dylib` (или выбранный вручную файл) копируется как `sb.dylib` в корень `.app`, в бинарник добавляется команда загрузки (`WEAK`, если выбран слабый режим, иначе `LC_LOAD_DYLIB`).
-8. Во всех скопированных Mach-O файлах побайтово патчатся старые пути (`/Library/MobileSubstrate/DynamicLibraries/`, `/var/jb/Library/MobileSubstrate/DynamicLibraries/`, пути к фреймворкам) на новые (`@executable_path/...`, `@rpath/...` или `@loader_path/...`, в зависимости от режима) с сохранением 8-байтного выравнивания структур.
-9. Для каждого `.dylib` и `.framework` в главный бинарник и выбранные `PlugIns/*.appex` добавляется load-команда выбранного типа (`cmd_type`), а в выбранные `.appex` также копируются твики и `sb.dylib`.
-10. Если ни одна инъекция не удалась (не хватило места в заголовке) — операция считается неуспешной, и пользователю сообщается об этом.
-
------
-
-## 🧹 Глубокое удаление внедрённых твиков
-
-Пункт меню `20` (`core/tweak_remover.py`) — обратная операция к инъекции: позволяет «очистить» ранее пропатченный пакет или убрать чужие твики.
-
-- **Сканирование** всех Mach-O бинарников (`.app` и `.appex`) на наличие загруженных `.dylib`, unreferenced orphan-библиотек и хук-сигнатур (`MSHookFunction`, `MSHookMessageEx`, `DobbyHook`, `substitute_hook_functions`, `EKHook`, `LHHookFunctions`, `rebind_symbols`).
-- **Безопасное удаление load-команд (Ordinal-aware):** команды в конце списка вырезаются полностью, а команды в середине списка переводятся в `LC_LOAD_WEAK_DYLIB`, чтобы не сдвинулись порядковые индексы оставшихся библиотек в `dyld`.
-- **Подчистка orphan-субстратов** (`sb.dylib`, `libsubstrate.dylib`, `libellekit.dylib`), если они больше не используются ни одним бинарником.
-- **Автоматическое удаление** связанных `.bundle` и `.plist` ресурсов (с созданием бэкапов перед изменением бинарников).
+1. **Encryption check** — inspects `cryptid` in `LC_ENCRYPTION_INFO(_64)`; blocks injection if the IPA is FairPlay-encrypted.
+2. Verifies the main executable (`CFBundleExecutable`) is a valid Mach-O with ARM64/ARM64e architecture (pure ARMv7/v7s is rejected).
+3. If the binary is FAT — automatically thins it to the arm64 slice (`thin_binary_to_arm64`).
+4. Creates `Frameworks/`, copies all `.dylib` / `.framework` / `.bundle` items; scans each binary for suspicious system calls and patches CydiaSubstrate references to `sb.dylib`.
+5. Estimates total module count across all selected packages (`count_modules_in_tweak`) and checks Mach-O header space beforehand (`check_header_space`).
+6. Injects `LC_RPATH` entries for `@executable_path/` and `@executable_path/Frameworks/` into the main binary.
+7. If substrate is enabled — copies `libsubstrate.dylib` / `libellekit.dylib` (or your custom substrate) to `.app/sb.dylib` and injects a load command (`WEAK` if weak mode was selected, otherwise `LC_LOAD_DYLIB`).
+8. Patches legacy substrate/tweak paths (`/Library/MobileSubstrate/DynamicLibraries/`, `/var/jb/Library/MobileSubstrate/DynamicLibraries/`, framework paths) in all copied Mach-O binaries to `@executable_path/...`, `@rpath/...`, or `@loader_path/...` while preserving 8-byte alignment.
+9. Injects load commands of the chosen `cmd_type` for every `.dylib` and `.framework` into the main binary and selected `.appex` extensions (copying tweaks and `sb.dylib` into those `.appex` bundles too).
+10. If zero injections succeed (e.g., insufficient header space) — aborts cleanly and reports the failure.
 
 -----
 
-## 🔬 Mach-O патчи: ASLR, Strip и Ad-Hoc подпись (mini-ldid)
+## 🧹 Deep Removal of Injected Tweaks
 
-Пункт меню `21` (а также пункты `9`, `10`, `11` внутри `Mach-O Tools` в файловом менеджере) закрывает низкоуровневые операции уровня `optool` и `ldid` прямо на устройстве без компиляции:
+Menu option `20` (`core/tweak_remover.py`) is the reverse of tweak injection: clean up previously tweaked IPAs or strip third-party dylibs.
 
-1. **Удаление ASLR (`remove_aslr`) с предохранителем 32-bit:**
-   * Снимает бит `MH_PIE` (`0x00200000`) в заголовке Mach-O, отключая рандомизацию адресного пространства для отладки и анализа старых приложений.
-   * **Предохранитель (`is_32bit_only`):** удаление ASLR принудительно **заблокировано для 64-bit и универсальных (FAT 32+64) бинарников** и работает только на чисто 32-битных бинарниках, так как на ARM64 `dyld` и ядро XNU отклоняют не-PIE исполняемые файлы.
-2. **Strip подписи (`strip_code_signature`):**
-   * Удаляет команду `LC_CODE_SIGNATURE` из load-команд.
-   * Проверяет, что за смещением подписи не лежат `LC_SYMTAB`, `LC_DYSYMTAB`, `LC_DYLD_INFO`, `LC_DYLD_CHAINED_FIXUPS`, `LC_FUNCTION_STARTS` и другие таблицы; при выполнении условия безопасно усекает файл по границу `sig_dataoff`, обновляет `filesize` / `vmsize` сегмента `__LINKEDIT` и пересобирает заголовки `FAT`/`FAT64` с нужным выравниванием.
-3. **Встроенная Ad-Hoc подпись (`adhoc_sign_binary`):**
-   * Полноценный **mini-ldid на чистом Python**: сначала аккуратно сбрасывает старую подпись, выравнивает срез по 16 байт, добавляет/обновляет `LC_CODE_SIGNATURE` и `__LINKEDIT` (выравнивание `vmsize` под 16 КБ / `0x4000` для ARM64), а затем считает постраничные **SHA-256** хеши (страницы по 4 КБ) и упаковывает `CS_SuperBlob` с `CS_CodeDirectory` (версия `0x20400`, флаг `CS_ADHOC = 0x2`, `execSegBase`/`execSegLimit`/`execSegFlags`).
-   * **Двойные entitlements (XML + ASN.1 DER):** если в `.app` есть `entitlements.plist` (или права уже вшиты в бинарник при `preserve_entitlements=True`), они автоматически записываются сразу в два слота:
-     * Слот `-5` (`0xFADE7171`) — классический XML plist.
-     * Слот `-7` (`0xFADE7172`) — бинарный **ASN.1 DER** контейнер (`0x70` / `0xB0` с сортировкой ключей), который ожидают современные версии iOS 15–18.
-   * В меню `21` доступно пакетное Ad-Hoc подписание сразу всех `.dylib`, `.framework` и `.appex` внутри `.app`.
+- **Deep Scan** across all Mach-O binaries (`.app` and `.appex`) for linked third-party `.dylib`s, unreferenced orphan libraries, and hook symbols (`MSHookFunction`, `MSHookMessageEx`, `DobbyHook`, `substitute_hook_functions`, `EKHook`, `LHHookFunctions`, `rebind_symbols`).
+- **Ordinal-Aware Load Command Removal:** commands at the tail of the dylib list are stripped completely, while commands in the middle are converted to `LC_LOAD_WEAK_DYLIB` so two-level namespace `dyld` ordinals do not shift and break bindings.
+- **Orphan Substrate Cleanup:** removes `sb.dylib`, `libsubstrate.dylib`, `libellekit.dylib` if no remaining binary references them.
+- **Resource Cleanup:** automatically removes associated `.bundle` and `.plist` files (creating backups before modifying any binary).
 
 -----
 
-## 🗜️ Zstandard и распаковка архивов
+## 🔬 Mach-O Patches: ASLR, Strip & Ad-Hoc Signing (mini-ldid)
 
-Скрипт готов к современным Rootless-пакетам:
+Menu option `21` (and options `9`, `10`, `11` inside File Manager's `Mach-O Tools`) brings `optool` and `ldid`-level operations directly on-device without a compiler:
 
-- **Распаковка `.deb`** — встроенный парсер формата `ar` вскрывает пакет без сторонних утилит.
-- **Поддержка `.zst`** — `core/zstd_lite.py` распаковывает `data.tar.zst` и `control.tar.zst` на чистом Python (полная реализация RFC 8878: FSE, Хаффман, словари и проверка `XXH64` со скользящим окном памяти), без внешних процессов. Это решает проблему блокировки `subprocess` в iOS-песочницах.
-- **Системный libarchive** — на iOS/iPadOS для форматов LZMA и XZ при отсутствии `_lzma` задействуется нативная `/usr/lib/libarchive.2.dylib` через `ctypes`.
-- **Защита Zip Slip** — все пути проверяются на выход за пределы целевой директории (через `realpath` и проверку границ по `os.sep`), символические ссылки разрешаются безопасно.
+1. **Remove ASLR (`remove_aslr`) with 32-bit Safety Guard:**
+   * Clears the `MH_PIE` (`0x00200000`) flag in the Mach-O header, disabling ASLR for debugging/analyzing older apps.
+   * **Safety Guard (`is_32bit_only`):** ASLR removal is strictly **blocked for 64-bit and universal (FAT 32+64) binaries** and only allowed on 32-bit-only binaries, because ARM64 `dyld` and the XNU kernel refuse to execute non-PIE binaries.
+2. **Strip Code Signature (`strip_code_signature`):**
+   * Removes `LC_CODE_SIGNATURE` from load commands.
+   * Verifies no `LC_SYMTAB`, `LC_DYSYMTAB`, `LC_DYLD_INFO`, `LC_DYLD_CHAINED_FIXUPS`, or `LC_FUNCTION_STARTS` tables sit past `sig_dataoff`; safely truncates the trailing signature, recalculates `__LINKEDIT` `filesize` / `vmsize`, and repacks FAT/FAT64 headers with proper alignment.
+3. **Built-in Ad-Hoc Signing (`adhoc_sign_binary`):**
+   * A full **pure-Python mini-ldid**: strips any old signature, aligns the slice to 16 bytes, adds/updates `LC_CODE_SIGNATURE` and `__LINKEDIT` (16 KB / `0x4000` `vmsize` alignment on ARM64), computes 4 KB page **SHA-256** hashes, and packs a `CS_SuperBlob` with `CS_CodeDirectory` (v`0x20400`, `CS_ADHOC = 0x2`, `execSegBase`/`execSegLimit`/`execSegFlags`).
+   * **Dual Entitlements (XML + ASN.1 DER):** if `.app/entitlements.plist` exists (or embedded entitlements are preserved via `preserve_entitlements=True`), they are written into both slots simultaneously:
+     * Slot `-5` (`0xFADE7171`) — classic XML plist.
+     * Slot `-7` (`0xFADE7172`) — binary **ASN.1 DER** container (`0x70` / `0xB0` with sorted keys) expected by modern iOS 15–18+.
+   * Menu `21` also supports batch Ad-Hoc signing of all `.dylib`, `.framework`, and `.appex` binaries inside `.app`.
 
 -----
 
-## 🧩 Менеджер субстратов: свой субстрат и ElleKit
+## 🗜️ Zstandard & Archive Extraction
 
-В версии 1.1.6+ удалены устаревшие и несовместимые с песочницей субстраты (libhooker, roothide, TweakInject, pspawn), создававшие мусорные зависимости в бинарниках. При этом архитектура открыта не только под **ElleKit** / **Jailed Substrate**, но и под **тестирование любых собственных субстратов**.
+Ready for modern Rootless tweak packages:
 
-**Пункт меню 11 (Управление субстратами):**
+- **`.deb` extraction** — built-in `ar` container parser opens packages without external binaries.
+- **`.zst` support** — `core/zstd_lite.py` decompresses `data.tar.zst` and `control.tar.zst` in pure Python (full RFC 8878 implementation: FSE, Huffman, dictionaries, sliding window, and `XXH64` checksum verification) with no subprocesses, bypassing iOS sandbox restrictions.
+- **System libarchive** — on iOS/iPadOS, native `/usr/lib/libarchive.2.dylib` via `ctypes` handles LZMA and XZ when `_lzma` is absent.
+- **Zip Slip protection** — all archive paths are validated via `realpath` and `os.sep` boundary checks; symlinks are resolved safely.
 
-- Автоматически сканирует папку `assets/` и выводит список всех сохранённых `.dylib` библиотек с выбором по номеру.
-- **Опция `i` (Импорт):** принимает любой `.dylib`, `.deb`, `.zip` или `.zst` (например, `ellekit.deb`, `libellekit.dylib` или ваш собственный кастомный хук-движок), распаковывает архив с разрешением симлинков, даёт выбрать нужную `.dylib` (если их несколько), сохраняет её в `assets/` и сразу устанавливает в `.app` как **`sb.dylib`**.
-- **Опция `n` (Без субстрата):** отключает субстрат — необходимо для современных автономных модов вроде YTLite или BHTwitter.
-- **Опция `d` (Удаление):** удаляет установленный `sb.dylib` из `.app`.
+-----
 
-**Автоадаптация и предохранители:**
+## 🧩 Substrate Manager: Custom Substrate & ElleKit
 
-- При инъекции твиков (`core/substrate.py`) пути `CydiaSubstrate`, `libsubstrate.dylib` и `libellekit.dylib` (rootful и `/var/jb/...`) автоматически переписываются на `@executable_path/sb.dylib` — твик начинает работать поверх того субстрата, который выбран у тебя в `sb.dylib`.
-- Если в приложении уже есть `sb.dylib`, скрипт предупреждает об этом перед заменой и запрашивает подтверждение.
-- При переключении в режим «Без субстрата» скрипт предлагает удалить старый `sb.dylib` из приложения, гарантируя чистоту бинарника.
+Since v1.1.6+, obsolete or sandbox-incompatible substrates (libhooker, roothide, TweakInject, pspawn) were removed to avoid broken dependencies, while keeping the architecture open to **ElleKit**, **Jailed Substrate**, and **any custom substrate you want to test**.
+
+**Menu option 11 (Substrate Manager):**
+
+- Scans `assets/` and lists all available `.dylib` substrates for numbered selection.
+- **Option `i` (Import):** accepts any `.dylib`, `.deb`, `.zip`, or `.zst` (e.g., `ellekit.deb`, `libellekit.dylib`, or your own custom hooking library), extracts archives with symlink resolution, lets you pick the `.dylib` (if multiple exist), saves it into `assets/`, and installs it into `.app` as **`sb.dylib`**.
+- **Option `n` (No substrate):** disables substrate injection — essential for standalone tweaks like YTLite or BHTwitter.
+- **Option `d` (Delete):** removes an existing `sb.dylib` from `.app`.
+
+**Auto-adaptation & safety guards:**
+
+- During tweak injection (`core/substrate.py`), references to `CydiaSubstrate`, `libsubstrate.dylib`, and `libellekit.dylib` (both rootful and `/var/jb/...`) are automatically rewritten to `@executable_path/sb.dylib` so tweaks run on top of whichever substrate you selected.
+- Prompts before overwriting an existing `sb.dylib` inside `.app`.
+- When switching to "No substrate", offers to delete any leftover `sb.dylib` from the bundle.
 
 -----
 
 ## 🔐 Entitlements
 
-Пункт меню `13` генерирует `entitlements.plist` в директории `.app`:
+Menu option `13` generates `entitlements.plist` inside `.app`:
 
-- **Team ID** автоматически извлекается из `embedded.mobileprovision` (поле `ApplicationIdentifierPrefix`) либо **вытягивается из самого бинарника** (`LC_CODE_SIGNATURE` → `extract_entitlements_from_binary`). Если ни провижн, ни бинарник не дали результата — используется заглушка `TEAMID12345` (будет заменена при переподписи).
-- Всегда прописываются `application-identifier` и `com.apple.developer.team-identifier`.
-- Удаляются потенциально проблемные ключи (`application-groups`, `associated-domains`, `ubiquity-kvstore-identifier`, `icloud-container-identifiers`), если они пришли из исходного пакета; обновляется `keychain-access-groups`.
-- **Для любого аккаунта** можно включить:
-  - `get-task-allow` — нужно для JIT / отладки твиков / эмуляторов.
-  - Extended Virtual Memory (`com.apple.developer.kernel.extended-virtual-addressing`) — снятие лимитов ОЗУ для тяжёлых модов и игр.
-- **Только для платного Apple ID ($99)** дополнительно доступны:
-  - Push-уведомления (`aps-environment`).
-  - Associated Domains (универсальные ссылки).
+- **Team ID** is automatically extracted from `embedded.mobileprovision` (`ApplicationIdentifierPrefix`) or **extracted from the binary itself** (`LC_CODE_SIGNATURE` → `extract_entitlements_from_binary`). Falls back to `TEAMID12345` placeholder if neither is present (replaced upon signing).
+- Always sets `application-identifier` and `com.apple.developer.team-identifier`.
+- Strips potentially conflicting keys (`application-groups`, `associated-domains`, `ubiquity-kvstore-identifier`, `icloud-container-identifiers`) inherited from original bundles; updates `keychain-access-groups`.
+- **Available for any Apple ID:**
+  - `get-task-allow` — required for JIT / tweak debugging / emulators.
+  - Extended Virtual Memory (`com.apple.developer.kernel.extended-virtual-addressing`) — lifts RAM limits for heavy games/mods.
+- **Paid Apple ID ($99) only:**
+  - Push Notifications (`aps-environment`).
+  - Associated Domains (Universal Links).
   - iCloud (`icloud-container-identifiers`, `icloud-services`).
-- **Для `.tipa`** автоматически добавляются TrollStore-флаги:
+- **For `.tipa`**, TrollStore flags are merged automatically:
   - `com.apple.developer.kernel.extended-virtual-addressing: true`
   - `com.apple.security.cs.allow-jit: true`
   - `com.apple.security.cs.allow-unsigned-executable-memory: true`
@@ -618,116 +618,116 @@ python3 main.py
 
 -----
 
-## 🛠️ Расширенные патчи
+## 🛠️ Advanced Patches
 
-Пункт меню `14` реализован в `advanced_patches.py`. Перед применением скрипт сам определяет, какие патчи имеют смысл для конкретного пакета (`check_patch_availability`):
+Menu option `14` (`advanced_patches.py`) inspects what patches apply to the current package (`check_patch_availability`):
 
-| Патч | Условие доступности | Эффект |
+| Patch | Availability Condition | Effect |
 | :--- | :--- | :--- |
-| Понижение iOS | Есть `MinimumOSVersion` | Меняет `MinimumOSVersion` в главном `Info.plist`, во всех `PlugIns/*.appex` **и обновляет `LC_BUILD_VERSION` / `LC_VERSION_MIN_IPHONEOS` во всех Mach-O бинарниках пакета** |
-| Удаление ограничений по моделям | Есть `UISupportedDevices` | Удаляет ключ `UISupportedDevices` целиком |
-| Удаление плагинов | Существует папка `PlugIns` | Полностью удаляет `PlugIns/` (полезно для бесплатных аккаунтов с лимитом на 3 App ID) |
-| Удаление Apple Watch | Существует `Watch` или `WatchPlugIns` | Удаляет соответствующие директории |
-| Удаление URL-схем | Есть `CFBundleURLTypes` | Удаляет ключ целиком — полезно при создании клонов приложения |
-| Фикс белой иконки | Есть `CFBundleIcons`, `CFBundleIcons~ipad` или `CFBundleIconName` | Удаляет эти ключи, чтобы iOS подтянула иконку из файлов вместо `Assets.car` |
+| Lower iOS version | `MinimumOSVersion` exists | Updates `MinimumOSVersion` in main `Info.plist`, all `PlugIns/*.appex`, **and updates `LC_BUILD_VERSION` / `LC_VERSION_MIN_IPHONEOS` inside all Mach-O binaries** |
+| Remove device restrictions | `UISupportedDevices` exists | Removes `UISupportedDevices` key completely |
+| Remove plugins | `PlugIns/` folder exists | Deletes `PlugIns/` completely (useful for free Apple IDs with the 3 App ID limit) |
+| Remove Apple Watch | `Watch/` or `WatchPlugIns/` exists | Deletes Watch directories |
+| Remove URL schemes | `CFBundleURLTypes` exists | Removes custom URL schemes — handy when cloning apps |
+| White icon fix | `CFBundleIcons`, `CFBundleIcons~ipad`, or `CFBundleIconName` exists | Removes those keys so iOS loads loose icon files instead of `Assets.car` |
 
 -----
 
-## 🧬 Глубокая замена Bundle ID / версии
+## 🧬 Deep Bundle ID / Version Replacement
 
-Помимо правки `Info.plist`, при смене Bundle ID или версии (пункты `2` и `4`, а также при правке через JSON-редактор и быстрый редактор plist) можно выбрать **глубокую замену**. Она реализована единой функцией `deep_patch_string_in_bundle`:
+Beyond `Info.plist`, changing Bundle ID or version (options `2` and `4`, as well as JSON/plist editors) offers **deep replacement** via `deep_patch_string_in_bundle`:
 
-- Скрипт проходит по всем файлам `.app`, пропуская медиа, шрифты, скомпилированные сториборды (`.nib`, `.storyboardc`), `.car`, а также `Info.plist`, `entitlements.plist` и `embedded.mobileprovision`.
-- Mach-O бинарники патчатся через `patch_strings.py` (безопасная побайтовая замена с `\x00`-паддингом через `mmap`, без сдвига файла); в лог выводится **точное число замен** в каждом файле.
-- Обычные файлы (`.json`, `.xml`, `.js`, `.txt`, `.html`, `.css`, `.yaml`, `.plist`, `.strings`, файлы движков вроде `global-metadata.dat` в Unity) патчатся прямой заменой байтовой строки (без нулей для обычных текстовых конфигов); лимит размера файла — **200 МБ**.
-- **Ограничение:** новое значение не должно быть длиннее старого в байтах UTF-8, иначе глубокая замена для бинарников и нетекстовых файлов пропускается (текстовые конфиги и `Info.plist` всё равно обновляются).
-- Bundle ID дополнительно каскадно обновляется в `Info.plist` всех `PlugIns/*.appex` и `Watch/*.app`.
+- Walks all files in `.app`, skipping media, fonts, compiled storyboards (`.nib`, `.storyboardc`), `.car`, as well as `Info.plist`, `entitlements.plist`, and `embedded.mobileprovision`.
+- Mach-O binaries are patched via `patch_strings.py` (safe in-place `\x00`-padded replacement via `mmap` without shifting offsets); exact replacement counts are logged per file.
+- Plain text and engine files (`.json`, `.xml`, `.js`, `.txt`, `.html`, `.css`, `.yaml`, `.plist`, `.strings`, Unity `global-metadata.dat`, etc.) are patched directly (no null padding on plain text configs); file size cap is **200 MB**.
+- **Limitation:** the new string must not exceed the old string's UTF-8 byte length, otherwise binaries and non-text files are skipped (plain text configs and `Info.plist` are still updated).
+- Bundle ID is also cascaded into `Info.plist` of all `PlugIns/*.appex` and `Watch/*.app`.
 
 -----
 
-## 🔧 Hex-патчер, ARM64-дизассемблер, Recon и XREFs
+## 🔧 Hex Patcher, ARM64 Disassembler, Recon & XREFs
 
-Пункт меню `15` открывает встроенный интерактивный Hex-редактор и ARM64 RE-инструментарий (`hex_patcher/`). Он позволяет искать, дизассемблировать и патчить байты, строки и ARM64-инструкции прямо на телефоне — без повторной сборки IPA и без внешнего компьютера.
+Menu option `15` launches the built-in interactive Hex Editor and ARM64 Reverse Engineering toolkit (`hex_patcher/`), allowing you to search, disassemble, and patch bytes, strings, and ARM64 instructions right on your phone without rebuilding or needing a PC.
 
-После выбора `.app` доступны все его файлы (основной бинарник, `Assets.car` и любые другие). Возможности:
+All files inside `.app` (main executable, `Assets.car`, frameworks, etc.) are accessible. Features:
 
-- **Мобильная сетка 16 байт** — адреса и hex-колонки оптимизированы под ширину экрана iPhone в a-Shell mini и не переносятся на новую строку.
-- **Семантический карточный дамп** — сканирует файл на осмысленные ASCII-строки, отображает их карточками сразу с расчётом свободных нулевых байтов (`\x00`) в конце строки, поддерживает текстовый фильтр/поиск (`s`) и позволяет редактировать строки на месте.
-- **Подсветка совпадений** — в Pythonista 3 вместо терминальных ANSI-кодов используется `console.set_color()`; в ANSI-терминалах — стандартные escape-последовательности. Совпадения подсвечиваются зелёным и в HEX, и в строке символов.
-- **Просмотр дампа файла** — постраничная навигация с настраиваемым интервалом и количеством строк, переход по смещению (`o`), по HEX (`h`), по строкам (`g`), поиск и подсветка HEX внутри дампа (`f` / `c`); крупные файлы (>10 МБ) обрезаются до первых 10 МБ для быстрой навигации.
-- **Поиск** HEX-последовательностей, точных строк и строк без учёта регистра, поддержка масок (`?`, `*`, `F?`, `?3` с оптимизацией через самый длинный фиксированный фрагмент в `MaskSearcher`); найденные смещения сохраняются и могут быть использованы для замены.
-- **Отображение полного контекста** — парсер определяет границы всей C-строки вокруг найденного фрагмента и выводит `[Контекст текста]: "Полная фраза"`.
-- **Умная замена строки целиком** — если найден короткий фрагмент длинной фразы, патчер предлагает отредактировать всю строку с автоматическим расчётом доступного пространства и добивкой нулями `\x00` (поддерживается и пакетное поочерёдное редактирование найденных строк целиком).
-- **Поиск и замена** HEX или текста (с учётом и без учёта регистра) — пакетная замена всех совпадений или только выбранных номеров.
-- **Редактирование по смещению** — замена байтов с конкретного адреса (hex или decimal) с предпросмотром текущих байтов и их ASCII-представления.
-- **Калькулятор `VA ↔ Offset`** — перевод виртуального адреса (Virtual Address) в файловое смещение (File Offset) и обратно с учётом сегментов Mach-O (`MachOAnalyzer`).
-- **Расширенный ARM64 Quick Patcher** — быстрые пресеты и генератор машинных кодов ARM64 (по `VA` или `Offset`):
+- **Mobile 16-byte grid** — addresses and hex columns fit cleanly on an iPhone screen in a-Shell mini without line wrapping.
+- **Semantic card dump** — scans binaries for meaningful ASCII strings, renders them as neat cards showing available trailing `\x00` bytes, supports live text filtering (`s`), and lets you edit strings in place.
+- **Match highlighting** — uses `console.set_color()` in Pythonista 3 and ANSI escape sequences in standard terminals; highlights matches in green in both HEX and ASCII columns.
+- **File dump viewer** — paginated navigation with configurable step and row count, jump to offset (`o`), jump to HEX (`h`), jump to row (`g`), and in-dump HEX search & highlight (`f` / `c`); files >10 MB preview the first 10 MB for fast browsing.
+- **Search** — strict HEX, exact text, case-insensitive text, and wildcard/nibble masks (`?`, `*`, `F?`, `?3` optimized by longest fixed sub-pattern in `MaskSearcher`); saved offsets can be reused directly for editing.
+- **Full string context** — resolves C-string boundaries around matches and prints `[Text context]: "Full string"`.
+- **Smart full-string editing** — when matching a substring of a longer phrase, offers to edit the entire string with automatic space calculation and `\x00` padding (including batch editing of each matched full string one by one).
+- **Search & Replace** — HEX or text (case-sensitive and case-insensitive), replacing all or selected match numbers/ranges.
+- **Edit at offset** — overwrite bytes at any hex/decimal offset with live HEX & ASCII preview.
+- **`VA ↔ Offset` calculator** — converts Virtual Addresses to File Offsets and vice versa across Mach-O segments (`MachOAnalyzer`).
+- **Extended ARM64 Quick Patcher** — ready-to-use ARM64 instruction presets and encoders (by `VA` or `Offset`):
   - `RET` (`C0 03 5F D6`), `NOP` (`1F 20 03 D5`)
   - `RETURN TRUE (1)`, `RETURN FALSE (0)`
   - `RETURN INT32` (`MOVZ/MOVN/MOVK W0 + RET`)
   - **`RETURN INT64`** (`MOVZ/MOVN/MOVK X0 + RET`)
   - **`RETURN FLOAT32`** / **`RETURN FLOAT64`** (`FMOV S0, W0 + RET` / `FMOV D0, X0 + RET`)
-  - **`BRANCH B <target_VA>`** — автоматический расчёт относительного безусловного перехода `B imm26` на целевой `VA`.
-- **Pure-Python ARM64-дизассемблер (`arm64_disasm.py`):**
-  - Декодирует инструкции AArch64 (`STP`/`LDP` для GPR и SIMD/FP, `LDR`/`STR`/`LDUR`/`STUR`/`LDR literal` с регистровым и пре/пост-индексным смещением, `B`/`BL`/`B.cond`/`CBZ`/`CBNZ`/`TBZ`/`TBNZ`/`BR`/`BLR`/`RET`/`RETAA`/`RETAB`, `ADRP`/`ADR`, `MOV`/`MOVZ`/`MOVN`/`MOVK`, логические immediate-маски `AND`/`ORR`/`EOR`/`TST`, битовые поля `SBFM`/`UBFM`/`BFM`/`LSL`/`LSR`/`ASR`/`UXTB`/`UXTH`/`SXTB`/`SXTH`/`SXTW`/`UBFX`/`SBFX`/`BFI`, арифметику `ADD`/`SUB`/`CMP`/`CMN`, `MUL`/`MADD`/`MSUB`/`UDIV`/`SDIV`, `CSEL`/`CSET`/`CSETM`, `FMOV`/`FCMP`, `PACIBSP`/`AUTIBSP`/`BTI`/`NOP`/`SVC`/`BRK`) без `capstone` и внешних библиотек.
-  - Автоматически склеивает пары `ADRP + ADD` и `ADRP + LDR` и подписывает строки (`__cstring`, `__objc_classname`, `__objc_methnames`), `@selector(...)`, `class:...`, `__cfstring`, `ivar:Class->name`, `got:...` и деманглированные имена символов (`LC_SYMTAB`, `__stubs`, `__got`).
-  - Позволяет переходить на любой `VA`/`Offset` (`g`) и применять ARM64-патчи прямо из листинга (`a [VA/Off]`).
-- **Pure-Python C++ / Swift деманглер (`demangler.py`):**
-  - Автоматически деманглирует символы C++ Itanium ABI (`_Z...`, `__Z...`) и Swift (`_$s...`, `$s...`, `_$S...`) в читаемые сигнатуры классов, методов, шаблонов и типов без `c++filt` и компилятора.
-- **Разведка символов и строк (`Recon`):**
-  - Извлекает и фильтрует записи из `LC_SYMTAB`, `__stubs`/`__got` (включая `LC_DYLD_CHAINED_FIXUPS`, `LC_DYLD_INFO` / `LC_DYLD_INFO_ONLY` bind-опкоды и декодирование `ADRP+LDR` трамплинов), `__objc_classname`, `__objc_methnames` и `__cstring`.
-  - Прямые команды в списке результатов: **`x <номер>`** (поиск перекрёстных ссылок), **`d <номер>`** (открыть функцию в ARM64-дизассемблере) и **`p <номер>`** (мгновенный ARM64-патч функции).
-- **Сканер перекрёстных ссылок (`XREFs` — `find_xrefs_to_va`):**
-  - Доступен как из результатов `Recon` (`x <номер>`), так и напрямую по произвольному `VA` в подменю `8 → 6`.
-  - Находит прямые обращения в `__text` (`ADRP+ADD`, `ADRP+LDR`, `ADR`, `B`, `BL`, `B.cond`, `CBZ`/`CBNZ`, `TBZ`/`TBNZ`, `LDR literal`) и **непрямые 2-ходовые ссылки** через `__objc_selrefs`, `__objc_classrefs`, `__objc_superrefs`, `__cfstring`, `__got`, `__auth_got`, `__la_symbol_ptr`, `__nl_symbol_ptr` (включая `LC_DYLD_CHAINED_FIXUPS` на iOS 15+).
-  - Определяет функцию из `LC_SYMTAB`, внутри которой находится ссылка, и позволяет сразу открыть её в дизассемблере (`d <номер>`) или пропатчить (`p <номер>`).
-- **Список найденных смещений** — все совпадения нумеруются, можно быстро переключаться между ними.
-- **Журнал транзакций (`undo_log.json`)** — пошаговый откат изменений (безопасный и принудительный, до 100 транзакций).
-- **Импорт и экспорт патчей в JSON** — повторное применение одинаковых правок к разным сборкам (патчи сохраняются и подхватываются из `hex_patcher/JSON_Patches/`).
+  - **`BRANCH B <target_VA>`** — encodes an unconditional relative `B imm26` branch to the target VA.
+- **Pure-Python ARM64 Disassembler (`arm64_disasm.py`):**
+  - Decodes AArch64 instructions (`STP`/`LDP` GPR & SIMD/FP, `LDR`/`STR`/`LDUR`/`STUR`/`LDR literal` with register & pre/post-indexed offsets, `B`/`BL`/`B.cond`/`CBZ`/`CBNZ`/`TBZ`/`TBNZ`/`BR`/`BLR`/`RET`/`RETAA`/`RETAB`, `ADRP`/`ADR`, `MOV`/`MOVZ`/`MOVN`/`MOVK`, logical bitmask immediates `AND`/`ORR`/`EOR`/`TST`, bitfields `SBFM`/`UBFM`/`BFM`/`LSL`/`LSR`/`ASR`/`UXTB`/`UXTH`/`SXTB`/`SXTH`/`SXTW`/`UBFX`/`SBFX`/`BFI`, arithmetic `ADD`/`SUB`/`CMP`/`CMN`, `MUL`/`MADD`/`MSUB`/`UDIV`/`SDIV`, `CSEL`/`CSET`/`CSETM`, `FMOV`/`FCMP`, `PACIBSP`/`AUTIBSP`/`BTI`/`NOP`/`SVC`/`BRK`) without `capstone` or external dependencies.
+  - Tracks `ADRP + ADD` and `ADRP + LDR` pairs automatically, annotating strings (`__cstring`, `__objc_classname`, `__objc_methnames`), `@selector(...)`, `class:...`, `__cfstring`, `ivar:Class->name`, `got:...`, and demangled symbol names (`LC_SYMTAB`, `__stubs`, `__got`).
+  - Supports jumping to any `VA`/`Offset` (`g`) and applying ARM64 patches directly from the disassembly view (`a [VA/Off]`).
+- **Pure-Python C++ & Swift Demangler (`demangler.py`):**
+  - Automatically demangles C++ Itanium ABI (`_Z...`, `__Z...`) and Swift (`_$s...`, `$s...`, `_$S...`) symbols into human-readable signatures without `c++filt` or a compiler.
+- **Symbol & String Recon (`Recon`):**
+  - Extracts and filters entries from `LC_SYMTAB`, `__stubs`/`__got` (including `LC_DYLD_CHAINED_FIXUPS`, `LC_DYLD_INFO` / `LC_DYLD_INFO_ONLY` bind opcodes, and `ADRP+LDR` stub trampoline decoding), `__objc_classname`, `__objc_methnames`, and `__cstring`.
+  - Direct commands in results: **`x <num>`** (find XREFs), **`d <num>`** (open in ARM64 disassembler), and **`p <num>`** (quick ARM64 patch).
+- **Cross-Reference Scanner (`XREFs` — `find_xrefs_to_va`):**
+  - Accessible from `Recon` (`x <num>`) or directly by arbitrary `VA` in submenu `8 → 6`.
+  - Finds direct `__text` references (`ADRP+ADD`, `ADRP+LDR`, `ADR`, `B`, `BL`, `B.cond`, `CBZ`/`CBNZ`, `TBZ`/`TBNZ`, `LDR literal`) and **indirect 2-hop references** through `__objc_selrefs`, `__objc_classrefs`, `__objc_superrefs`, `__cfstring`, `__got`, `__auth_got`, `__la_symbol_ptr`, and `__nl_symbol_ptr` (including `LC_DYLD_CHAINED_FIXUPS` on iOS 15+).
+  - Resolves the enclosing function from `LC_SYMTAB` and lets you jump straight into disassembler (`d <num>`) or patch (`p <num>`).
+- **Offset list** — all found matches are numbered for quick jumping.
+- **Transaction Undo Log (`undo_log.json`)** — step-by-step rollback (safe verified or forced, up to 100 transactions).
+- **JSON Patch Import/Export** — save and reapply patch sets across different app versions (`hex_patcher/JSON_Patches/`).
 
-**Структура модуля `hex_patcher/`:**
+**`hex_patcher/` module layout:**
 
-- `core/` — движок патчинга с масками, журнал транзакций (undo), исключения, типы данных.
-- `analyzers/` — анализ структуры Mach-O (`MachOAnalyzer`: VA↔Offset, символы, `__stubs`/`__got` с Chained Fixups и dyld bind opcodes, `__objc_classlist` + ivars, `__swift5_types`, ObjC/CSTR, XREFs), Pure-Python ARM64-дизассемблер (`Arm64Disassembler`), деманглер C++/Swift (`demangler.py`) и поисковые алгоритмы (`MaskSearcher`).
-- `scripting/` — скриптовый движок и API анализа (`BinaryView` с `.bndb` кэшем, `Function`, `BasicBlock`, `AppBundle`, `MicroDecompiler` для `Micro-IL`/`Pseudo-C` и `render_cfg_html`, ARM64-ассемблер, REPL и запуск `.py`-плагинов).
-- `managers/` — управление бэкапами и историей изменений (`undo_log.json`).
-- `utils/` — вспомогательные функции для дампа и конвертации hex/ASCII.
-- `interactive.py` — интерактивный консольный интерфейс (поиск, VA-калькулятор, ARM64-патчи, дизассемблер, Recon, XREFs, вызов консоли и скриптов).
-- `json_patcher.py` и `JSON_Patches/` — загрузка и сохранение наборов патчей в JSON.
+- `core/` — wildcard patching engine, transaction log (undo), exceptions, data types.
+- `analyzers/` — Mach-O analyzer (`MachOAnalyzer`: VA↔Offset, symbols, `__stubs`/`__got` with Chained Fixups & dyld bind opcodes, `__objc_classlist` + ivars, `__swift5_types`, ObjC/CSTR, XREFs), Pure-Python ARM64 disassembler (`Arm64Disassembler`), C++/Swift demangler (`demangler.py`), and search algorithms (`MaskSearcher`).
+- `scripting/` — scripting engine & analysis API (`BinaryView` with `.bndb` cache, `Function`, `BasicBlock`, `AppBundle`, `MicroDecompiler` for `Micro-IL`/`Pseudo-C` & `render_cfg_html`, ARM64 assembler, REPL, and `.py` plugin runner).
+- `managers/` — backup management and undo history (`undo_log.json`).
+- `utils/` — hex dump and conversion utilities.
+- `interactive.py` — interactive console UI (search, VA helper, ARM64 patches, disassembler, Recon, XREFs, Python console, and plugins).
+- `json_patcher.py` & `JSON_Patches/` — JSON patch set serialization and storage.
 
-Все изменения применяются прямо к файлам во временной директории сборки. При использовании Hex-патчера (или `BinaryView` REPL/плагинов) устанавливается флаг `hex_patcher_used`, и итоговый IPA/TIPA автоматически получает суффикс `_patched`, даже если больше ничего не менялось. По завершении работы `undo_log.json` удаляется вместе с содержимым `Temp_ipa/`.
+All edits apply directly inside the temporary build workspace. Using the Hex Patcher (or `BinaryView` REPL/plugins) sets `hex_patcher_used`, appending `_patched` to the final IPA/TIPA filename even if nothing else was changed. On exit, `undo_log.json` and `Temp_ipa/` are automatically removed.
 
 -----
 
-## 🐍 Python-консоль, BinaryView API, CFG, Pseudo-C и плагины
+## 🐍 Python Console, BinaryView API, CFG, Pseudo-C & Plugins
 
-В меню Hex-редактора (`15 → 7`) добавлены пункты **9 (`Python Консоль`)** и **10 (`Запустить Python скрипт`)** — встроенный скриптовый движок и декомпилятор в духе **Binary Ninja** (`hex_patcher/scripting/binary_view.py` и `decompiler.py`).
+Inside the Hex Editor (`15 → 7`), options **9 (`Python Console`)** and **10 (`Run Python Script`)** provide a built-in scripting engine and decompiler inspired by **Binary Ninja** (`hex_patcher/scripting/binary_view.py` and `decompiler.py`).
 
-### Объектная модель и API
+### Object Model & API
 
 - **`bv` (`BinaryView`):**
-  - `bv.functions()` — индексирует адреса всех функций из `LC_FUNCTION_STARTS` (ULEB128).
-  - `bv.func_at(target)` — возвращает объект `Function` по `VA`, пользовательскому имени, имени символа, ObjC-методу (`'-[Class method]'`), селектору или строке.
-  - `bv.classes(filter)` / `bv.methods(filter)` — парсинг `__objc_classlist`: классы, суперклассы, `ivars` (имена, типы, смещения), методы экземпляра (`-`) и класса (`+`), включая современные относительные списки методов (`0x80000000`) и адреса реализаций (`IMP`).
-  - `bv.swift_types(filter)` — парсинг `__swift5_types`: извлечение Swift-типов (`class`, `struct`, `enum`) и их полей (без внешних библиотек).
+  - `bv.functions()` — indexes all function start addresses from `LC_FUNCTION_STARTS` (ULEB128).
+  - `bv.func_at(target)` — returns a `Function` object by `VA`, user rename, symbol name, ObjC method (`'-[Class method]'`), selector, or string.
+  - `bv.classes(filter)` / `bv.methods(filter)` — parses `__objc_classlist`: classes, superclasses, `ivars` (names, types, offset VAs), instance (`-`) and class (`+`) methods, supporting modern relative method lists (`0x80000000`) and `IMP` addresses.
+  - `bv.swift_types(filter)` — parses `__swift5_types`: extracts Swift types (`class`, `struct`, `enum`) and their field names (zero external dependencies).
   - `bv.symbols(filter)` / `bv.strings(filter)` / `bv.find(hex_or_mask)` / `bv.xrefs(target)`.
-  - `bv.disasm(target, count=20)` — быстрый дизассемблинг с аннотациями и метками.
+  - `bv.disasm(target, count=20)` — quick disassembly with annotations and labels.
   - `bv.read(va, size)` / `bv.write(va, data)` / `bv.undo()`.
   - `bv.va_to_offset(va)` / `bv.offset_to_va(offset)`.
-  - **`bv.asm(va, code_str)` и `bv.patch_asm(va, code_str)`** — встроенный ARM64-ассемблер (поддерживает `NOP`, `RET`, `BRK`, `BR`/`BLR`, `B`/`BL`/`B.<cond>` с абсолютными и относительными `+`/`-` смещениями, `CBZ`/`CBNZ`, `MOV`, `ADD`/`ADDS`/`SUB`/`SUBS`, `CMP`/`CMN`, `FMOV`, `LDR`/`STR`/`LDRB`/`STRB`/`LDRH`/`STRH`; несколько инструкций разделяются через `;` или перенос строки).
-  - **SQLite-кэш анализа `.bndb` (`BNDB_Cache/`):**
-    - `bv.save_db()` / `bv.clear_db()` — сохраняет/очищает кэш символов, строк, ObjC-классов, Swift-типов, выведенных типов возврата и пользовательских правок на диск для мгновенного повторного открытия.
-    - `bv.rename(target, new_name)` / `bv.comment(target, text)` — переименовывает функции/адреса и добавляет постоянные комментарии с сохранением в `.bndb`.
-    - `bv.analyze_types(limit=300)` — прогоняет межпроцедурный вывод возвращаемых типов по проиндексированным функциям и сохраняет их для подстановки при декомпиляции вызовов.
-- **`Function` и `BasicBlock` (`decompiler.py`):**
-  - `fn.cfg()` — строит граф потока управления с учётом условных переходов и таблиц переходов (`switch` / jump-table), разбивает функцию на базовые блоки `BasicBlock` со связями `preds` и `succs` и выводит граф блоков в консоль.
-  - `fn.il(hide_arc=True)` — выводит **SSA Micro-IL**: представление в статическом однократном присваивании (SSA) с вычислением `phi`-узлов, анализом живости переменных, сворачиванием выражений и опциональной фильтрацией ARC-шума (`_objc_retain*`, `_objc_release`, `_objc_autorelease*`).
-  - `fn.pseudo(structured=True, hide_arc=True)` — **структурированный SSA-декомпилятор в Pseudo-C / Pseudo-ObjC**: вычисляет RPO, доминаторы, пост-доминаторы (`ipdom`) и естественные циклы; структурирует код в `if / else`, `while`, `continue` / `break` и `switch / case` (по найденным jump-table), восстанавливает стековые переменные (`var_X`, `fp_var_X`), сворачивает вызовы `objc_msgSend` / `objc_msgSend$` (включая многоаргументные селекторы с float/int аргументами) в `[receiver sel:arg]`, распространяет типы ObjC `ivars` и возвратов, а также вычисляет 64-битные константы `MOVZ+MOVK` (с детектом встроенных ASCII-строк). При `structured=False` выводит линейный листинг с `goto loc_...`.
-  - `fn.graph_html(out_path=None)` — генерирует автономный **интерактивный HTML/SVG-граф CFG** в тёмной теме с раскладкой по уровням, цветными кривыми Безье (зелёные/красные ветки, оранжевые обратные рёбра циклов, синие переходы), панелью масштабирования (`-`, `Fit`, `+`, `100%`) для тачскрина и автоматическим открытием в полноэкранном `ui.WebView` в Pythonista.
+  - **`bv.asm(va, code_str)` and `bv.patch_asm(va, code_str)`** — built-in ARM64 assembler (supports `NOP`, `RET`, `BRK`, `BR`/`BLR`, `B`/`BL`/`B.<cond>` with absolute or `+`/`-` relative targets, `CBZ`/`CBNZ`, `MOV`, `ADD`/`ADDS`/`SUB`/`SUBS`, `CMP`/`CMN`, `FMOV`, `LDR`/`STR`/`LDRB`/`STRB`/`LDRH`/`STRH`; multiple statements separated by `;` or newlines).
+  - **SQLite `.bndb` Analysis Cache (`BNDB_Cache/`):**
+    - `bv.save_db()` / `bv.clear_db()` — saves/clears cached symbols, strings, ObjC classes, Swift types, inferred return types, and user edits on disk for instant reloading.
+    - `bv.rename(target, new_name)` / `bv.comment(target, text)` — persistently renames functions/addresses and attaches comments stored in `.bndb`.
+    - `bv.analyze_types(limit=300)` — runs interprocedural return-type propagation across indexed functions to enrich call-site typing during decompilation.
+- **`Function` & `BasicBlock` (`decompiler.py`):**
+  - `fn.cfg()` — builds the Control Flow Graph (including conditional branches and `switch`/jump-tables), splits the function into `BasicBlock` nodes with `preds` and `succs` edges, and prints the graph to console.
+  - `fn.il(hide_arc=True)` — prints **SSA Micro-IL**: Static Single Assignment intermediate representation with `phi` nodes, liveness analysis, expression folding, and optional ARC noise suppression (`_objc_retain*`, `_objc_release`, `_objc_autorelease*`).
+  - `fn.pseudo(structured=True, hide_arc=True)` — **structured SSA decompiler to Pseudo-C / Pseudo-ObjC**: computes RPO, dominators, post-dominators (`ipdom`), and natural loops; structures control flow into `if / else`, `while`, `continue` / `break`, and `switch / case` (via recovered jump-tables), recovers stack variables (`var_X`, `fp_var_X`), collapses `objc_msgSend` / `objc_msgSend$` calls (including multi-argument int/float selectors) into `[receiver sel:arg]`, propagates ObjC `ivar` & return types, and folds 64-bit `MOVZ+MOVK` constants (detecting inline ASCII strings). Setting `structured=False` outputs linear code with `goto loc_...`.
+  - `fn.graph_html(out_path=None)` — exports a standalone **interactive HTML/SVG CFG graph** in dark mode with layered layout, color-coded Bezier edges (green/red branches, orange loop back-edges, blue fallthrough), touch-friendly zoom toolbar (`-`, `Fit`, `+`, `100%`), and automatic fullscreen `ui.WebView` presentation in Pythonista.
 - **`app` (`AppBundle`):**
-  - `app.plist`, `app.save_plist(data)`, `app.adhoc_sign()` (массовая Ad-Hoc подпись всех Mach-O внутри `.app`).
+  - `app.plist`, `app.save_plist(data)`, `app.adhoc_sign()` (batch Ad-Hoc signing of all Mach-Os inside `.app`).
 
-### Примеры в Python-консоли (пункт `9`)
+### Python Console Examples (Option `9`)
 
 ```python
 >>> bv.classes('Premium')
@@ -745,276 +745,276 @@ python3 main.py
 >>> bv.undo()
 ```
 
-В интерактивной консоли также доступны встроенные хелперы: `scripts()` (список плагинов), `run_script('name.py')` и `reload()` (сброс кэша модулей при разработке плагинов в Pythonista).
+Built-in REPL helpers include `scripts()` (list plugins), `run_script('name.py')`, and `reload()` (clear module cache during plugin development in Pythonista).
 
-### Плагины (`.py` скрипты — пункт `10`)
+### Plugins (`.py` Scripts — Option `10`)
 
-Пользовательские скрипты автоматизации патчинга и анализа можно хранить в `~/Documents/IPA_Workspace/Scripts/*.py` (или выбрать любой `.py`-файл через системный пикер). При запуске плагин автоматически получает в своё окружение объекты `bv`, `app`, `BinaryView` и `color_print`.
-
------
-
-## 📁 Файловый менеджер
-
-Пункт меню `8` открывает интерактивный файловый менеджер (`file_explorer/`) по распакованной папке `.app`:
-
-- **Защита песочницы** — запрет выхода за пределы бандла `.app`.
-- **Навигация по папкам** внутри `.app` с отображением количества элементов в директориях.
-- **Поиск файлов** по маске или шаблону (например, `*.plist`, `*.dylib`, `*.sqlite`, `*.json`, `Info`) по всему `.app`.
-- **Определение типов файлов**: папки (`[DIR]`), Mach-O бинарники (`[Mach-O]`), текстовые файлы и конфигурации (`[Text]`), базы данных SQLite (`[Database]`), обычные файлы.
-- **Инструменты для Mach-O бинарников (`Mach-O Tools`, пункты 1–11):**
-  - Просмотр списка зависимостей (`LC_LOAD_DYLIB`).
-  - Изменение путей зависимостей с префиксами (`@executable_path/`, `@loader_path/`, `@rpath/`), в том числе пакетно.
-  - Добавление новых зависимостей с выбором типа команды (`LOAD`, `WEAK`, `REEXPORT`, `UPWARD`).
-  - **Ослабление зависимостей (WEAK, `LC_LOAD_WEAK_DYLIB`).**
-  - **Управление `LC_RPATH` (просмотр и добавление).**
-  - **Удаление ASLR (`MH_PIE`, с предохранителем только для 32-bit), Strip подписи (`LC_CODE_SIGNATURE`) и Ad-Hoc подпись (SHA-256).**
-  - Восстановление из резервной копии.
-  - **Автооткат** — мгновенное восстановление из бэкапа, если после изменения структура бинарника оказалась невалидной.
-  - Информация о файле (размер, архитектуры, количество зависимостей, `LC_RPATH`, статусы ASLR и подписи).
-- **Редактирование файлов:**
-  - `Info.plist` и другие plist — интерактивный редактор ключей и типов данных (строки, числа, bool, массивы, словари) либо текстовый режим XML.
-  - JSON — автоопределение кодировки (`utf-8`, `cp1251`, `latin-1`, `cp866`), валидация структуры перед записью, форматирование.
-  - Текстовые файлы — прямое редактирование через временный файл либо во встроенном редакторе Pythonista.
-  - Базы данных SQLite (`.db`, `.sqlite`, `.sqlite3`).
-  - Бинарные файлы — открытие в Hex-редакторе.
-- **Резервные копии** перед редактированием с локальным восстановлением баз данных (включая автоматическое удаление `-wal`/`-shm`/`-journal`), конфигураций и файлов и автоматической очисткой старых копий (хранятся последние 5 версий).
-- **Просмотр содержимого** текстовых и бинарных файлов с автоопределением кодировки и HEX-дампом для бинарных данных.
+Custom automation and analysis scripts can be placed in `~/Documents/IPA_Workspace/Scripts/*.py` (or picked from anywhere via the file dialog). When executed, plugins automatically receive `bv`, `app`, `BinaryView`, and `color_print` in their namespace.
 
 -----
 
-## 🗄️ Редактор баз данных SQLite
+## 📁 File Manager
 
-Интерактивное управление файлами баз данных (`.db`, `.sqlite`, `.sqlite3`) прямо внутри бандла приложения (`file_explorer/sqlite_tools.py`). Модуль построен на встроенном `sqlite3` из стандартной библиотеки Python и не требует никаких внешних зависимостей. Полезен для правки локальных настроек, игровых данных, кэшей и конфигураций, которые приложение хранит в базах внутри пакета.
+Menu option `8` opens an interactive file manager (`file_explorer/`) for the unpacked `.app` bundle:
 
-**Возможности:**
-
-- **Автоматическое считывание схемы** — вывод списка таблиц (включая `sqlite_sequence` и скрытые системные таблицы по клавише `s`) с подсчётом строк в каждой; распознавание VIEW и таблиц `WITHOUT ROWID`.
-- **Редактирование `sqlite_master` (`m`)** — включение `PRAGMA writable_schema = ON` для просмотра и правки схем, DDL и триггеров.
-- **Просмотр содержимого таблиц** с постраничной навигацией и переключением вида (`v`: вертикальные карточки / горизонтальная сетка).
-- **Точечное редактирование значений ячеек** по номеру записи с автоматическим приведением типов данных (`NULL`, `int`, `float`, строки).
-- **Произвольные SQL-запросы** — выполнение `SELECT`, `UPDATE`, `DELETE` и других команд.
-- **Автоматический бэкап** — копия базы создаётся перед внесением любых изменений.
-- **Встроенный откат (`r`)** — быстрое восстановление базы из резервной копии прямо из меню редактирования (с очисткой `-wal`, `-shm`, `-journal`).
-- **Автосброс WAL** — при выходе изменения автоматически сливаются в основной файл (`PRAGMA wal_checkpoint(TRUNCATE)`).
-
-**Как пользоваться:**
-
-1. В главном меню выбери пункт `8` (Файловый менеджер).
-2. Перейди к нужному файлу `.db` / `.sqlite` / `.sqlite3` (или найди его поиском по маске `*.sqlite`).
-3. Выбери действие, открывающее редактор базы данных.
-4. Выбери таблицу, отредактируй нужные записи или выполни SQL-запрос.
-5. Если что-то пошло не так — восстанови базу из бэкапа и продолжи работу.
-
-> Изменённые базы упаковываются в итоговый `.ipa` / `.tipa` вместе с остальными файлами при сборке (пункт `9`).
-
------
-
-## 🩻 Прореживание бинарника
-
-Пункт меню `16` анализирует FAT и FAT64 бинарники и удаляет устаревшие 32-битные архитектуры (ARMv7, ARMv7s), оставляя современные 64-битные срезы (ARM64/ARM64e). Это уменьшает вес исполняемого файла и освобождает заголовочное пространство для инъекции твиков.
-
-**Как работает:**
-
-1. Проверяет, является ли бинарник FAT (универсальным); корректно читает FAT64 (`FAT_MAGIC_64`).
-2. Определяет список архитектур (`cputype_12` = ARMv7, `arm64` = ARM64).
-3. Если обнаружены 32-битные архитектуры — предлагает их удалить.
-4. Создаёт бэкап оригинального бинарника (`.bak_thin`).
-5. Выполняет прореживание через `thin_binary_to_arm64`.
-6. Показывает освобождённый объём и новую архитектуру.
-
-**Важно:** после прореживания приложение становится несовместимым с 32-битными устройствами (iPhone 5 и старше).
+- **Sandbox guard** — prevents navigating outside the `.app` directory.
+- **Directory browsing** — shows item counts for subdirectories.
+- **Wildcard search** — find files anywhere in `.app` (e.g., `*.plist`, `*.dylib`, `*.sqlite`, `*.json`, `Info`).
+- **File type detection** — folders (`[DIR]`), Mach-O binaries (`[Mach-O]`), text/configs (`[Text]`), SQLite databases (`[Database]`), binary files.
+- **Mach-O Binary Tools (`Mach-O Tools`, options 1–11):**
+  - List dependencies (`LC_LOAD_DYLIB`).
+  - Batch/single dependency path editing (`@executable_path/`, `@loader_path/`, `@rpath/`).
+  - Add new dependencies with selectable command type (`LOAD`, `WEAK`, `REEXPORT`, `UPWARD`).
+  - **Weaken dependencies (WEAK, `LC_LOAD_WEAK_DYLIB`).**
+  - **Manage `LC_RPATH` (view & add).**
+  - **Remove ASLR (`MH_PIE`, 32-bit guard), Strip signature (`LC_CODE_SIGNATURE`), and Ad-Hoc sign (SHA-256).**
+  - Restore from backups.
+  - **Auto-rollback** — immediately restores the backup if a binary fails Mach-O validation after patching.
+  - File summary (size, architectures, dependency count, `LC_RPATH`, ASLR & signature status).
+- **File Editing:**
+  - `Info.plist` & other plists — interactive key-value editor (strings, ints, floats, bools, arrays, dicts) or raw XML text mode.
+  - JSON — auto-detects encoding (`utf-8`, `cp1251`, `latin-1`, `cp866`), validates syntax before saving, auto-formats.
+  - Text files — edit via temp file or Pythonista's built-in editor.
+  - SQLite databases (`.db`, `.sqlite`, `.sqlite3`).
+  - Any binary file — open in Hex Editor.
+- **Backups** — created automatically before edits with local restoration for databases (automatically removing `-wal`/`-shm`/`-journal`), configs, and files (retains last 5 versions).
+- **Content Viewer** — auto-detects text encodings or renders a clean HEX dump for binaries.
 
 -----
 
-## 🔄 Восстановление из резервных копий
+## 🗄️ SQLite Database Editor
 
-Скрипт создаёт резервные копии автоматически при любом изменении файлов и сохраняет их в `~/Documents/IPA_Workspace/Backups/`. Старые копии удаляются автоматически, чтобы не занимать место. Восстановление доступно в трёх местах:
+Interactive management of SQLite database files (`.db`, `.sqlite`, `.sqlite3`) right inside the `.app` bundle (`file_explorer/sqlite_tools.py`). Built on Python's standard `sqlite3` module with zero external dependencies — ideal for tweaking local settings, game save/config data, and caches.
 
-**В главном меню (пункт 17):**
+**Capabilities:**
 
-1. **Восстановление `Info.plist`** — из копии, созданной при входе в меню редактирования (`Backups_info_plist/`).
-2. **Восстановление бинарников** — из копий (`.bak` и `.bak_thin` / `.bak_macho` / `.bak_tweakrm`), созданных при изменении Mach-O, удалении твиков или прореживании.
-3. **Выбор конкретной копии** — можно выбрать нужную резервную копию.
-4. **Восстановление всех копий** — можно восстановить все найденные копии сразу.
+- **Automatic schema inspection** — lists tables (including `sqlite_sequence` and hidden system tables via `s`) with row counts; detects `VIEW`s and `WITHOUT ROWID` tables.
+- **Edit `sqlite_master` (`m`)** — enables `PRAGMA writable_schema = ON` to inspect/modify schemas, DDL, and triggers.
+- **Paginated table viewer** — toggle between vertical record cards and horizontal ASCII grids (`v`).
+- **Cell-level editing** by record number with automatic type inference (`NULL`, `int`, `float`, strings).
+- **Custom SQL execution** — run `SELECT`, `UPDATE`, `DELETE`, or any SQL query.
+- **Auto-backup** before any database modification.
+- **Built-in rollback (`r`)** — restore a backup directly from the database menu (cleaning `-wal`, `-shm`, `-journal`).
+- **Auto WAL checkpoint** — flushes changes into the main file on exit (`PRAGMA wal_checkpoint(TRUNCATE)`).
 
-**В файловом менеджере:** локальное восстановление баз данных, конфигураций и файлов из созданных резервных копий, а также быстрый откат базы SQLite прямо из меню редактирования.
+**How to use:**
 
-**В Hex-патчере:** откат точечных побайтовых изменений через журнал транзакций (`undo_log.json`).
+1. Select option `8` (File Manager) from the main menu.
+2. Navigate to a `.db` / `.sqlite` / `.sqlite3` file (or search `*.sqlite`).
+3. Choose the SQLite database editor option.
+4. Pick a table, edit cells or execute SQL queries.
+5. If anything goes wrong — restore from backup and keep going.
 
------
-
-## 🌐 Web Transfer (передача файлов по Wi-Fi)
-
-Модуль `web_transfer.py` — встроенный защищённый многопоточный HTTP/1.1 сервер для передачи тяжёлых файлов (`.ipa`, `.tipa`, `.zip`, `.deb`, `.dylib`) с ПК на iPhone/iPad по локальной сети без кабеля и AirDrop:
-
-- **Размер файлов до 5 ГБ** с потоковой буферизацией записи (`memoryview` + `readinto1`, буфер 4 МБ) и отображением сглаженной скорости в МБ/с.
-- **Автоматическая интеграция с патчером:** загруженные файлы сохраняются в `~/Documents/IPA_Patcher_Files/`, откуда их сразу видит пикер в `main.py` (доступны также очистка файлов и просмотр списка из меню).
-- **Защита доступа:** 6-значный PIN с ротацией и проверкой через `secrets.compare_digest` (защита от timing-атак), анти-брутфорс с баном IP (после 5 неудачных попыток на 10 минут) и сохранением в `~/Documents/IPA_Patcher_Logs/blacklist.json`, лимит одновременных соединений (`MAX_CONNECTIONS = 10`), rate-limit (`60 req/min`), защита от Directory Traversal и заголовки CSP / XSS.
-- **Фоновый режим и логирование:** поддержка удержания активности в Pythonista (`background.keep_alive()`, отключение `idle_timer`), смена порта, раздельные логи загрузок (`web_transfer.log`) и аудита безопасности (`audit.log` с маскированием IP) в `~/Documents/IPA_Patcher_Logs/`.
-- **Двуязычный веб-интерфейс (RU/EN)** с переключателем прямо на странице входа и загрузки.
+> Modified databases are packed into the final `.ipa` / `.tipa` during build (option `9`).
 
 -----
 
-## 🛡️ Безопасность и отказоустойчивость
+## 🩻 Binary Thinning
 
-- **Path traversal / Zip Slip защита** — при распаковке `.ipa`, `.tipa`, `.zip`-твиков и любых архивов пути проверяются на выход за пределы целевой директории (через `realpath` и проверку границ по `os.sep`).
-- **Строгий парсинг Mach-O** — функции разбора load-команд ограничивают `ncmds` (не более 1000), `cmdsize` (не более 4096 байт) и число архитектур в FAT-бинарнике (1–20).
-- **Контроль заголовков Mach-O** — расчёт свободного места между заголовками и первой секцией (`min_section_offset`) предотвращает повреждение кода при добавлении load-команд.
-- **Предохранитель удаления ASLR** — снятие `MH_PIE` принудительно заблокировано для 64-bit и универсальных (32+64) бинарников.
-- **Поддержка FAT64** — корректное чтение, прореживание, Strip и Ad-Hoc подпись 64-битных универсальных бинарников.
-- **Соблюдение выравнивания** — сохранение 8-байтного выравнивания структур Mach-O при патчинге путей и 16 КБ выравнивания `__LINKEDIT` для ARM64.
-- **Защита от Jetsam (OOM) на iOS** — потоковая упаковка ZIP чанками по 1 МБ, адаптивные задержки для тяжёлых IPA (>100 МБ / >500 МБ / >1 ГБ) и `mmap` для поиска и патчинга без лишнего копирования в RAM.
-- **Безопасная работа с `mmap`** — гарантированное освобождение дескрипторов и закрытие файлов через контекстные менеджеры предотвращает блокировки в файловой системе.
-- **Блокировка инъекции в зашифрованные IPA** — проверка `cryptid` перед любыми изменениями бинарника.
-- **Сканирование dylib на подозрительные вызовы** — перед добавлением зависимости проверяется наличие `system`, `popen`, `exec*`, `fork`, `ptrace`, `task_for_pid`, `mach_vm_allocate`.
-- **Фильтрация ложных срабатываний** — эвристика `_is_ascii_context` предотвращает ложные тревоги на случайные байты в инструкциях ARM64.
-- **Проверка заголовков dylib перед инъекцией** — отклоняет 32-битные dylib и файлы без валидного ARM64/ARM64e среза.
-- **Безопасная запись plist** — `save_plist_safe` умеет восстанавливать повреждённые XML/bplist файлы.
-- **Валидация JSON** — структура проверяется перед записью файла.
-- **Автобэкап баз данных SQLite и файлов** — резервная копия создаётся перед любыми изменениями с возможностью мгновенного отката.
-- **Санитизация имён файлов** — предотвращается выход за пределы директории через `../` или абсолютные пути.
-- **Строгая валидация y/n-ввода и проверка диска** — только явные `y`/`yes`/`д`/`да` или `n`/`no`/`н`/`нет`; `check_disk_space()` контролирует доступный объём памяти.
-- **Ограничения размера при глубоком патче** — единый лимит 200 МБ на файл.
-- **Бэкапы, undo и автооткат** — для Hex-патчера, файлового менеджера и редактора баз данных.
-- **Предохранители субстрата** — подтверждение перед перезаписью существующего `sb.dylib`.
-- **Автоочистка временных артефактов** — `Temp_ipa/` (или `./tmp`) и `undo_log.json` удаляются в блоке `finally`, даже при ошибке или прерывании.
-- **Умный поиск файлов** — приоритет у `~/Documents/tmp` и `~/Documents/IPA_Patcher_Files`, что исключает ошибки доступа к системной `/tmp`.
+Menu option `16` inspects FAT and FAT64 binaries and strips legacy 32-bit architectures (ARMv7, ARMv7s), leaving only 64-bit slices (ARM64/ARM64e). This shrinks binary size and frees Mach-O header space for tweak injection.
+
+**How it works:**
+
+1. Checks whether the binary is FAT (universal); properly reads FAT64 (`FAT_MAGIC_64`).
+2. Lists all architectures (`cputype_12` = ARMv7, `arm64` = ARM64).
+3. If 32-bit slices are present — offers to strip them.
+4. Creates a backup (`.bak_thin`) before modifying.
+5. Thins the binary via `thin_binary_to_arm64`.
+6. Displays freed disk space and remaining architectures.
+
+**Note:** thinned binaries will no longer run on 32-bit devices (iPhone 5 and older).
 
 -----
 
-## 🔬 Работа с Mach-O
+## 🔄 Backup Restoration
 
-Весь разбор и модификация бинарников реализована вручную через `struct`, без сторонних библиотек:
+The script automatically backs up modified files to `~/Documents/IPA_Workspace/Backups/` and trims older copies to save space. Restoration is available in three places:
 
-- **`is_macho_binary`** — определяет тип файла по magic-числу (`MH_MAGIC_64`, `MH_CIGAM_64`, `MH_MAGIC_32`, `MH_CIGAM_32`, `FAT_MAGIC`, `FAT_CIGAM`, `FAT_MAGIC_64`, `FAT_CIGAM_64`).
-- **`get_binary_bitness` / `list_all_archs` / `get_macho_summary`** — определяет разрядность (32-bit, 64-bit, FAT), список архитектур, `LC_RPATH`, число зависимостей, статусы ASLR и подписи.
-- **`inject_lc_load_dylib`** — добавляет load-команду выбранного типа (`LC_LOAD_DYLIB`, `LC_LOAD_WEAK_DYLIB`, `LC_REEXPORT_DYLIB`, `LC_LOAD_UPWARD_DYLIB`) с расчётом выравнивания и обновлением типа существующей команды; перед вставкой ищет свободное место и отказывается работать, если его недостаточно.
-- **`weaken_load_dylib`** — переводит существующую команду `LC_LOAD_DYLIB` в `LC_LOAD_WEAK_DYLIB`.
-- **`inject_rpath` / `has_rpath` / `get_rpaths`** — добавляет, читает и проверяет наличие `LC_RPATH`, управляет путями поиска рантайма.
-- **`remove_aslr` / `is_aslr_enabled`** — проверяет и снимает флаг `MH_PIE` в заголовке Mach-O (с блокировкой для 64-bit / универсальных бинарников).
-- **`strip_code_signature` / `has_code_signature`** — удаляет `LC_CODE_SIGNATURE`, безопасно усекает хвост бинарника с пересчётом `__LINKEDIT` и пересобирает FAT/FAT64.
-- **`adhoc_sign_binary`** — подписывает бинарник Ad-Hoc на чистом Python (`CS_CodeDirectory` v`0x20400`, SHA-256, XML слот `-5` и ASN.1 DER слот `-7`).
-- **`patch_min_os_version`** — обновляет минимальную версию iOS внутри команд `LC_BUILD_VERSION` и `LC_VERSION_MIN_IPHONEOS`.
-- **`inject_code_signature`** — низкоуровневая запись `LC_CODE_SIGNATURE`.
-- **`extract_entitlements_from_binary`** — извлекает существующие entitlements и Team ID из `LC_CODE_SIGNATURE`.
-- **`is_ipa_encrypted`** — читает `LC_ENCRYPTION_INFO` / `LC_ENCRYPTION_INFO_64` и поле `cryptid` (проверка флага шифрования FairPlay).
-- **`thin_binary_to_arm64`** — вырезает arm64/arm64e-срез из FAT/FAT64-бинарника.
-- **`verify_binary_architecture`** — отклоняет 32-битные (ARMv7/v7s) бинарники и FAT-файлы без современного 64-битного среза.
+**In the Main Menu (option 17):**
+
+1. **Restore `Info.plist`** — from the backup taken upon entering the edit menu (`Backups_info_plist/`).
+2. **Restore binaries** — from `.bak` and `.bak_thin` / `.bak_macho` / `.bak_tweakrm` backups created during Mach-O edits, tweak removal, or thinning.
+3. **Pick a specific backup** — choose an individual backup to restore.
+4. **Restore all backups** — batch-restore all detected binary backups.
+
+**In File Manager:** local restoration of databases, configs, and files, plus quick rollback inside the SQLite editor.
+
+**In Hex Patcher:** step-by-step byte-level rollback via the transaction log (`undo_log.json`).
 
 -----
 
-## 🧹 Очистка подписи и временных файлов
+## 🌐 Web Transfer (Wi-Fi File Transfer)
 
-| Файл / Папка | Назначение |
+`web_transfer.py` is a built-in secure multi-threaded HTTP/1.1 server for transferring large files (`.ipa`, `.tipa`, `.zip`, `.deb`, `.dylib`) from PC to iPhone/iPad over local Wi-Fi without cables or AirDrop:
+
+- **Up to 5 GB file uploads** using buffered streaming I/O (`memoryview` + `readinto1`, 4 MB write buffer) and smoothed MB/s speed reporting.
+- **Seamless patcher integration:** uploaded files land in `~/Documents/IPA_Patcher_Files/`, where the file picker in `main.py` detects them immediately (includes list & wipe options in the menu).
+- **Security hardening:** 6-digit rotating PIN verified with `secrets.compare_digest` (timing-attack safe), brute-force protection with IP banning (10-minute ban after 5 failed attempts saved to `~/Documents/IPA_Patcher_Logs/blacklist.json`), connection limit (`MAX_CONNECTIONS = 10`), rate limiting (`60 req/min`), Directory Traversal protection, and CSP / XSS headers.
+- **Background keep-alive & logging:** Pythonista background retention (`background.keep_alive()`, `idle_timer` disable), custom port selection, separate upload logs (`web_transfer.log`) and security audit logs (`audit.log` with IP masking) in `~/Documents/IPA_Patcher_Logs/`.
+- **Bilingual Web UI (EN/RU)** with an instant switcher right on the login and upload pages.
+
+-----
+
+## 🛡️ Security & Resilience
+
+- **Path traversal / Zip Slip protection** — all archive extraction paths (`.ipa`, `.tipa`, `.zip`, `.tar`, `.deb`, etc.) are verified against the destination via `realpath` and `os.sep` boundary checks.
+- **Strict Mach-O parsing** — caps `ncmds` (≤1000), `cmdsize` (≤4096 bytes), and FAT slice count (1–20) to avoid hangs/crashes on corrupted binaries.
+- **Header space verification** — calculates available padding before the first section (`min_section_offset`) to prevent overwriting code when injecting load commands.
+- **ASLR removal safety guard** — `MH_PIE` stripping is strictly blocked on 64-bit and universal (32+64) binaries.
+- **FAT64 support** — full parsing, thinning, signature stripping, and Ad-Hoc signing for 64-bit universal binaries.
+- **Alignment preservation** — maintains 8-byte Mach-O load command alignment during path patching and 16 KB `__LINKEDIT` alignment for ARM64.
+- **iOS Jetsam (OOM) protection** — 1 MB streaming ZIP reads/writes, adaptive delays for large IPAs (>100 MB / >500 MB / >1 GB), and `mmap` searching/patching without loading entire binaries into RAM.
+- **Safe `mmap` handling** — context managers ensure file descriptors and mappings are properly released.
+- **Encrypted IPA guard** — inspects `cryptid` and blocks tweak injection on FairPlay-encrypted binaries.
+- **Suspicious dylib call scanner** — checks tweaks for `system`, `popen`, `exec*`, `fork`, `ptrace`, `task_for_pid`, `mach_vm_allocate`.
+- **False-positive filtering** — `_is_ascii_context` heuristic prevents false alarms on random ARM64 instruction bytes.
+- **Pre-injection dylib header check** — rejects 32-bit dylibs and files without a valid ARM64/ARM64e slice.
+- **Safe plist recovery** — `save_plist_safe` & `load_plist_safe` handle malformed XML/bplist files gracefully.
+- **JSON validation** — checks JSON syntax before writing edits back to disk.
+- **Auto-backup for SQLite & files** — backups are always created before modifications.
+- **Filename sanitization** — prevents path escapes via `../` or absolute paths.
+- **Strict y/n input & disk check** — accepts only explicit yes/no inputs; `check_disk_space()` verifies sufficient free space.
+- **200 MB deep-patch cap** — avoids memory exhaustion on giant asset files.
+- **Backups, undo & auto-rollback** — across Hex Patcher, File Manager, and SQLite Editor.
+- **Substrate overwrite guards** — asks confirmation before replacing an existing `sb.dylib`.
+- **Automatic temp cleanup** — `Temp_ipa/` (or `./tmp`) and `undo_log.json` are cleaned up in `finally` blocks even on error or interrupt.
+- **Smart file discovery** — prioritizes `~/Documents/tmp` and `~/Documents/IPA_Patcher_Files` to avoid system `/tmp` permission errors.
+
+-----
+
+## 🔬 Mach-O Internals
+
+All binary parsing and patching is implemented manually via `struct` with zero third-party dependencies:
+
+- **`is_macho_binary`** — identifies Mach-O/FAT files by magic bytes (`MH_MAGIC_64`, `MH_CIGAM_64`, `MH_MAGIC_32`, `MH_CIGAM_32`, `FAT_MAGIC`, `FAT_CIGAM`, `FAT_MAGIC_64`, `FAT_CIGAM_64`).
+- **`get_binary_bitness` / `list_all_archs` / `get_macho_summary`** — inspects bitness (32-bit, 64-bit, FAT), architectures, `LC_RPATH`, dependency count, ASLR flag, and code signature presence.
+- **`inject_lc_load_dylib`** — appends load commands (`LC_LOAD_DYLIB`, `LC_LOAD_WEAK_DYLIB`, `LC_REEXPORT_DYLIB`, `LC_LOAD_UPWARD_DYLIB`) with proper padding/alignment and updates existing command types; aborts cleanly if header space is insufficient.
+- **`weaken_load_dylib`** — converts an existing `LC_LOAD_DYLIB` into `LC_LOAD_WEAK_DYLIB`.
+- **`inject_rpath` / `has_rpath` / `get_rpaths`** — reads, checks, and injects `LC_RPATH` entries.
+- **`remove_aslr` / `is_aslr_enabled`** — checks and clears `MH_PIE` (blocked on 64-bit/universal binaries).
+- **`strip_code_signature` / `has_code_signature`** — strips `LC_CODE_SIGNATURE`, safely truncates the binary tail, updates `__LINKEDIT`, and repacks FAT/FAT64.
+- **`adhoc_sign_binary`** — pure-Python Ad-Hoc signer (`CS_CodeDirectory` v`0x20400`, SHA-256, XML slot `-5` & ASN.1 DER slot `-7`).
+- **`patch_min_os_version`** — updates minimum iOS deployment target inside `LC_BUILD_VERSION` and `LC_VERSION_MIN_IPHONEOS`.
+- **`inject_code_signature`** — low-level `LC_CODE_SIGNATURE` writer.
+- **`extract_entitlements_from_binary`** — extracts embedded entitlements and Team ID from `LC_CODE_SIGNATURE`.
+- **`is_ipa_encrypted`** — reads `LC_ENCRYPTION_INFO` / `LC_ENCRYPTION_INFO_64` `cryptid` field to detect FairPlay encryption.
+- **`thin_binary_to_arm64`** — extracts the arm64/arm64e slice from FAT/FAT64 binaries.
+- **`verify_binary_architecture`** — rejects 32-bit-only (ARMv7/v7s) binaries without an ARM64 slice.
+
+-----
+
+## 🧹 Signature & Temp Files Cleanup
+
+| File / Folder | Purpose |
 | :--- | :--- |
-| `_CodeSignature/` | Хэши всех файлов приложения для проверки подписи |
-| `SC_Info/` | Данные подписи App Store FairPlay |
-| `embedded.mobileprovision` | Профиль распространения исходного разработчика |
-| `CodeResources`, `PkgInfo` | Ресурсные метаданные и список защищённых файлов |
-| `SignedByEsign` | Артефакт переподписи оригинального IPA сторонним инструментом |
-| `__MACOSX`, `DEBIAN`, `Applications`, `Library` | Служебные каталоги, не нужные в пользовательском приложении |
-| `~/Documents/IPA_Workspace/Temp_ipa/` | Рабочая временная папка распаковки в Pythonista — удаляется целиком по завершении (вне Pythonista используется `./tmp`) |
-| `undo_log.json` | Журнал отката Hex-патчера — удаляется по завершении |
+| `_CodeSignature/` | CodeResources hashes for bundle signature validation |
+| `SC_Info/` | App Store FairPlay DRM/signing metadata |
+| `embedded.mobileprovision` | Original developer provisioning profile |
+| `CodeResources`, `PkgInfo` | Bundle resource metadata & protected file list |
+| `SignedByEsign` | Signing artifact left by third-party signers |
+| `__MACOSX`, `DEBIAN`, `Applications`, `Library` | Metadata/jailbreak folders not needed inside jailed apps |
+| `~/Documents/IPA_Workspace/Temp_ipa/` | Temporary extraction workspace in Pythonista — wiped on exit (outside Pythonista `./tmp` is used) |
+| `undo_log.json` | Hex Patcher undo transaction log — wiped on exit |
 
-Удаление файлов подписи происходит рекурсивно по всему дереву `.app`, включая вложенные `.appex` и фреймворки. Очистка временных артефактов выполняется в блоке `finally`.
+Signature files are stripped recursively across `.app`, nested `.appex` plugins, and frameworks. Temp cleanup executes in `finally`.
 
 -----
 
-## 📲 Установка через SideStore / AltStore / TrollStore
+## 📲 Installing via SideStore / AltStore / TrollStore
 
-После успешной сборки скрипт может сразу предложить установку:
+After a successful build, the script offers direct installation options:
 
-- **Для `.ipa` в Pythonista на iOS/iPadOS** — открывается системный **Share Sheet** (`console.open_in`); выбери **SideStore** или **AltStore** для переподписи.
-- **Для `.tipa`** — перед упаковкой предлагается встроенная Ad-Hoc подпись всех бинарников (XML + DER), а после сборки автоматически предлагается установка через **TrollStore** (Share Sheet).
-- Собственные сертификаты и провижн-профили **не требуются** — повторную подпись выполняет сам стор при установке (либо используется встроенная Ad-Hoc подпись для TrollStore).
-- На остальных платформах (a-Shell mini, macOS, Linux, Windows) шаг сообщает, что файл сохранён на диск в `~/Documents/IPA_Workspace/Patched_ipa/`, и установку нужно выполнить вручную.
+- **For `.ipa` in Pythonista on iOS/iPadOS** — opens the native **Share Sheet** (`console.open_in`); pick **SideStore** or **AltStore** to re-sign and install.
+- **For `.tipa`** — offers built-in Ad-Hoc signing (XML + DER) of all Mach-Os before packing, then opens the Share Sheet to install via **TrollStore**.
+- No custom certificates or provisioning profiles are needed — signing is handled either by your sideloading app or by the built-in Ad-Hoc signer for TrollStore.
+- On other platforms (a-Shell mini, macOS, Linux, Windows), the script saves the output to `~/Documents/IPA_Workspace/Patched_ipa/` for manual installation.
 
 -----
 
 ## ❓ FAQ
 
-**Нужен ли джейлбрейк?**
-Нет. Все операции выполняются на уровне структуры пакета, готовые файлы устанавливаются через AltStore, SideStore или TrollStore на стоковой iOS.
+**Do I need a jailbreak?**
+No. All modifications happen at the package level, and builds install via AltStore, SideStore, or TrollStore on stock iOS.
 
-**Какие платформы поддерживаются?**
-Pythonista 3 и a-Shell mini на iOS/iPadOS, а также нативный Python на macOS, Linux и Windows.
+**Which platforms are supported?**
+Pythonista 3 and a-Shell mini on iOS/iPadOS, as well as standard Python 3 on macOS, Linux, and Windows.
 
-**Где сохраняется готовый файл и история патчей?**
-В директории `~/Documents/IPA_Workspace/Patched_ipa/` (там же сохраняется `changelog.json`).
+**Where are patched files and build logs saved?**
+Inside `~/Documents/IPA_Workspace/Patched_ipa/` (along with `changelog.json`).
 
-**Можно ли откатить изменения?**
-Скрипт никогда не изменяет исходный файл — результат всегда сохраняется в новый файл с суффиксами (`_tweaked`, `_icon`, `_patched`). Точечные правки можно откатить через undo Hex-патчера, автооткат и локальные бэкапы файлового менеджера, откат баз данных SQLite и пункт меню `17`.
+**Can I revert changes?**
+The original IPA/TIPA is never overwritten — output is always written to a new file (`_tweaked`, `_icon`, `_patched`). Granular edits can be reverted via Hex Patcher undo, File Manager auto-rollback and local backups, SQLite backup restore, and menu option `17`.
 
-**Можно ли редактировать базы данных приложений?**
-Да. В файловом менеджере (пункт `8`) доступен встроенный редактор SQLite: просмотр таблиц (включая системные и `sqlite_master`), редактирование ячеек файлов `.db`, `.sqlite` и `.sqlite3`, произвольные SQL-запросы, автоматический бэкап с возможностью отката и автосброс WAL.
+**Can I edit app databases?**
+Yes. File Manager (option `8`) includes a built-in SQLite editor: browse tables (including system tables and `sqlite_master`), edit `.db`/`.sqlite`/`.sqlite3` cells, execute custom SQL, auto-backup with rollback, and auto-checkpoint WAL.
 
-**Можно ли вшить сразу несколько твиков за один раз?**
-Да. В пункте `7` работает мульти-пикер: можно выбрать несколько `.deb`/`.dylib`/архивов через пробел (`1 3`), диапазоном (`1-3`), `all` или последовательно в Pythonista — все модули будут проверены и вшиты за один проход, а субстрат пропишется только один раз.
+**Can I inject multiple tweaks at once?**
+Yes. Option `7` features a multi-file picker: enter space-separated numbers (`1 3`), ranges (`1-3`), `all`, or pick sequentially in Pythonista — all modules are validated and injected in one pass while embedding substrate only once.
 
-**Как удалить ранее внедрённые твики?**
-Воспользуйся пунктом `20` (Глубокий анализ и удаление внедрённых твиков): он найдёт хуки и load-команды, удалит/ослабит выбранные твики без сдвига индексов `dyld` и почистит orphan-субстраты и сопутствующие файлы.
+**How do I remove previously injected tweaks?**
+Use option `20` (Deep analyze & remove injected tweaks): it detects hooks and load commands, removes/weakens selected tweaks without breaking `dyld` ordinals, and cleans up orphan substrates and associated files.
 
-**Как найти нужную функцию и пропатчить её без компьютера (IDA/Hopper/Binary Ninja)?**
-В Hex-патчере (пункт `15`) открой `Hex-редактор (7)`:
-* Через `VA <-> Offset, ARM64 & Recon (8)` → `Разведка символов (4)` найди имя класса, ObjC-метод, символ `LC_SYMTAB`/`__stubs` (с автодеманглингом C++/Swift) или C-строку, введи **`x <номер>`** для поиска перекрёстных ссылок (`XREFs`), **`d <номер>`** для ARM64-листинга с аннотациями и **`a`** (или **`p <номер>`**) для патча. Также можно искать XREFs напрямую по `VA` через `8 → 6`.
-* Либо открой **`Python Консоль (9)`** для работы через `BinaryView` API (`bv.classes()`, `bv.swift_types()`, `bv.func_at(...).cfg()`, `.il()`, `.pseudo()`, `.graph_html()`, `bv.patch_asm(...)`, `.bndb` кэш через `bv.save_db()`) или запусти `.py`-плагин через пункт **`10`**.
+**How can I find and patch a function without a PC (IDA/Hopper/Binary Ninja)?**
+In Hex Patcher (option `15`), open `Hex Editor (7)`:
+* Go to `VA <-> Offset, ARM64 & Recon (8)` → `Symbol & ObjC Recon (4)` to search class names, ObjC methods, `LC_SYMTAB`/`__stubs` symbols (with C++/Swift demangling), or C-strings; type **`x <num>`** to find `XREFs`, **`d <num>`** to view annotated ARM64 disassembly, and **`a`** (or **`p <num>`**) to patch. You can also search XREFs directly by `VA` via `8 → 6`.
+* Or open **`Python Console (9)`** to use the `BinaryView` API (`bv.classes()`, `bv.swift_types()`, `bv.func_at(...).cfg()`, `.il()`, `.pseudo()`, `.graph_html()`, `bv.patch_asm(...)`, `.bndb` cache via `bv.save_db()`), or run a `.py` plugin via option **`10`**.
 
-**Почему нельзя отключить ASLR в современном 64-битном приложении?**
-Встроенный предохранитель блокирует снятие `MH_PIE` для 64-bit и универсальных бинарников: на ARM64 `dyld` и ядро XNU отказываются запускать приложения без ASLR. Удаление ASLR предназначено только для старых 32-битных бинарников.
+**Why can't I disable ASLR in a modern 64-bit app?**
+A built-in safety guard blocks `MH_PIE` removal on 64-bit and universal binaries because ARM64 `dyld` and the XNU kernel refuse to launch non-PIE binaries. ASLR removal is intended strictly for legacy 32-bit apps.
 
-**Работает ли Ad-Hoc подпись без `ldid`?**
-Да. Встроенная в пункт `21` (и `Mach-O Tools` п. `11`) функция `adhoc_sign_binary()` написана на чистом Python и генерирует полноценный `CS_CodeDirectory` (SHA-256) с XML (`-5`) и ASN.1 DER (`-7`) entitlements. При сборке `.tipa` скрипт также предлагает автоматически подписать все Mach-O бинарники перед упаковкой.
+**Does Ad-Hoc signing work without `ldid`?**
+Yes. Built into option `21` (and `Mach-O Tools` #`11`), `adhoc_sign_binary()` is written in pure Python and generates a complete `CS_CodeDirectory` (SHA-256) with both XML (`-5`) and ASN.1 DER (`-7`) entitlements. When packing `.tipa`, the script also offers to Ad-Hoc sign all Mach-O binaries automatically.
 
-**Почему инъекция твика не удалась?**
-Нехватка места в заголовке Mach-O, неподдерживаемая архитектура (32-бит) либо зашифрованный исходный файл (App Store бинарник без расшифровки). Воспользуйся пунктом `16` (Прореживание бинарника), чтобы удалить 32-битные архитектуры и освободить заголовочное пространство.
+**Why did tweak injection fail?**
+Likely reasons: insufficient Mach-O header space, unsupported 32-bit-only architecture, or a FairPlay-encrypted App Store binary. Try option `16` (Thin binary) to strip 32-bit slices and free up header space.
 
-**Какой режим файлового шеринга выбрать?**
-Гибридный (`3`) — совместим со старыми и новыми версиями iOS.
+**Which file sharing mode should I choose?**
+Hybrid (`3`) — compatible with both older and newer iOS versions.
 
-**Какой метод замены иконки выбрать?**
-Гибридный (`1`) — безопасный и эффективный; не удаляет `Assets.car` и не вызывает крашей на iOS 15+.
+**Which icon replacement method should I choose?**
+Hybrid (`1`) — safe and reliable; preserves `Assets.car` and avoids iOS 15+ launch crashes.
 
-**Обязателен ли Pillow?**
-Нет. Без Pillow иконки копируются без ресайза, но функционально работают.
+**Is Pillow required?**
+No. Without Pillow, icons are copied directly without resizing and still work properly.
 
-**Поддерживаются ли твики со сжатием Zstandard (`.zst`) и `.deb`?**
-Да: рекурсивная распаковка `data.tar.*` и `control.tar.*` (включая `.zst` через встроенный декодер `zstd_lite.py` без внешних библиотек) и резолвинг зависимостей из `DEBIAN/control`.
+**Are Zstandard (`.zst`) and `.deb` tweaks supported?**
+Yes: recursively extracts `data.tar.*` and `control.tar.*` (including `.zst` via the built-in `zstd_lite.py` decoder with zero external packages) and resolves `DEBIAN/control` dependencies.
 
-**Что если новый Bundle ID или версия длиннее старых?**
-Глубокая замена для бинарников пропускается, но текстовые конфиги и `Info.plist` обновляются.
+**What if the new Bundle ID or version is longer than the original?**
+Deep replacement skips binaries and non-text files, while plain text configs and `Info.plist` are still updated.
 
-**Обязателен ли субстрат и можно ли поставить свой?**
-Нет, для автономных модов выбери «Без субстрата» (`n` в пункте 11). А если нужен субстрат (включая свой собственный для тестов) — импортируй его в пункте `11` опцией `i`: он сохранится в `assets/` и встроится в `.app` как `sb.dylib`.
+**Is a substrate mandatory, and can I use my own?**
+No — for standalone tweaks, choose "No substrate" (`n` in option `11`). If you need a substrate (including a custom one for testing), import it via `i` in option `11`: it is saved in `assets/` and embedded into `.app` as `sb.dylib`.
 
-**Чем `.tipa` отличается от `.ipa`?**
-`.tipa` — формат TrollStore: упаковывается без сжатия (`ZIP_STORED`), получает специальные entitlements-флаги и при желании автоматически подписывается Ad-Hoc (XML + DER) перед упаковкой. Скрипт определяет формат автоматически, а переключить его можно в любой момент пунктом `19`.
+**What is the difference between `.tipa` and `.ipa`?**
+`.tipa` is the TrollStore format: packed uncompressed (`ZIP_STORED`), gets TrollStore entitlement flags, and can be automatically Ad-Hoc signed (XML + DER) before packing. The format is auto-detected and can be toggled anytime via option `19`.
 
-**Можно ли патчить `.tipa` так же, как `.ipa`?**
-Да, весь функционал одинаков для обоих форматов; отличаются только упаковка и автоматические entitlements.
+**Can I patch `.tipa` files the same way as `.ipa`?**
+Yes, all patching features work identically for both formats; only packing compression and automatic entitlements differ.
 
 -----
 
-## 📦 Требования
+## 📦 Requirements
 
 - Python 3.8+
-- Доступные платформы:
-  - **iOS / iPadOS:** [Pythonista 3](https://apps.apple.com/app/pythonista-3/id1085978097) или [a-Shell / a-Shell mini](https://apps.apple.com/app/a-shell-mini/id1543537943)
-  - **macOS / Linux / Windows:** стандартный Python 3
-- Только стандартная библиотека Python (`sqlite3`, `zipfile`, `plistlib`, `struct`, `shutil`, `tempfile`, `ctypes`, `mmap`, `tarfile`, `hashlib`, `http.server`, `code`, `dataclasses`, `bisect`, `array`, `html`, `math`); компоненты для архивов, Mach-O, Ad-Hoc подписи, ARM64-дизассемблера/ассемблера, деманглера C++/Swift, `BinaryView` (`.bndb` / `Micro-IL` / `CFG` / `Pseudo-C`), XREFs, plist, SQLite-редактора и Zstandard включены в проект (Zero-pip)
-- **Pillow** (опционально) — для качественного ресайза и оптимизации иконок
-- Для macOS/Linux: системная утилита `ar` для `.deb` (обычно уже установлена; при её отсутствии используется встроенный парсер)
-- Для инъекции твиков: расшифрованный IPA/TIPA; `libsubstrate.dylib` / `libellekit.dylib` / свой субстрат — опционально
+- Supported platforms:
+  - **iOS / iPadOS:** [Pythonista 3](https://apps.apple.com/app/pythonista-3/id1085978097) or [a-Shell / a-Shell mini](https://apps.apple.com/app/a-shell-mini/id1543537943)
+  - **macOS / Linux / Windows:** standard Python 3
+- Python standard library only (`sqlite3`, `zipfile`, `plistlib`, `struct`, `shutil`, `tempfile`, `ctypes`, `mmap`, `tarfile`, `hashlib`, `http.server`, `code`, `dataclasses`, `bisect`, `array`, `html`, `math`); archive, Mach-O, Ad-Hoc signing, ARM64 disassembler/assembler, C++/Swift demangler, `BinaryView` (`.bndb` / `Micro-IL` / `CFG` / `Pseudo-C`), XREFs, plist, SQLite editor, and Zstandard modules are built-in (Zero-pip)
+- **Pillow** (optional) — for high-quality icon resizing and optimization
+- On macOS/Linux: system `ar` utility for `.deb` (usually pre-installed; falls back to the built-in parser if absent)
+- For tweak injection: decrypted IPA/TIPA; `libsubstrate.dylib` / `libellekit.dylib` / custom substrate — optional
 
 -----
 
-## ⚠️ Дисклеймер
+## ⚠️ Disclaimer
 
-Инструмент создан в образовательных и исследовательских целях для модификации **собственного** программного обеспечения и пакетов, к которым у вас есть законные права (личная кастомизация, разработка, отладка и тестирование ПО и субстратов в изолированных средах, изучение формата Mach-O/IPA). Перед использованием убедитесь, что ваши действия не нарушают условия использования соответствующего ПО и применимое законодательство. Автор не несёт ответственности за неправомерное использование скрипта.
+This tool is created for educational and research purposes to modify **your own** software and packages to which you hold legal rights (personal customization, development, debugging and testing software/substrates in isolated environments, studying Mach-O/IPA internals). Ensure your usage complies with applicable laws and software license agreements. The author assumes no responsibility for misuse of this script.
 
 -----
 
 <div align="center">
 
-Сделано для iOS/iPadOS, macOS, Linux, Windows · GPLv3 License
+Built for iOS/iPadOS, macOS, Linux, Windows · GPLv3 License
 
 </div>
