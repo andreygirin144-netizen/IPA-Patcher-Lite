@@ -157,7 +157,7 @@ The script fully supports `.tipa` packages for TrollStore, which require special
 ## 🔄 How It Works
 
 ```text
-                         [ Pick .ipa or .tipa ]
+                     [ Pick .ipa or .tipa ]
                                │
                                ▼
               Extract ZIP → ~/Documents/IPA_Workspace/Temp_ipa/ (or ./tmp)
