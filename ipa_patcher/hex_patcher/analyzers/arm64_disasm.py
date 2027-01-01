@@ -161,7 +161,6 @@ class Arm64Disassembler:
                 arr = arr_fp[(q, sz)]
                 return fp_ops[(u, bit23, op)], f"V{rd}.{arr}, V{rn}.{arr}, V{rm}.{arr}", ""
 
-        # SIMD Copy (DUP, INS, SMOV, UMOV)
         if (insn & 0x9FE08400) == 0x0E000400:
             q = (insn >> 30) & 1
             op = (insn >> 29) & 1
