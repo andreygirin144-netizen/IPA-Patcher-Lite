@@ -621,10 +621,12 @@ def get_rpaths(binary_path):
         return []
 
 
-def _extract_entitlements_from_slice(data, offset):
+def _get_code_signature_superblob(data, offset):
     if offset + 4 > len(data):
         return None
     magic = struct.unpack_from('<I', data, offset)[0]
+    if magic not in (MH_MAGIC_64, MH_CIGAM_64, MH_MAGIC_32, MH_CIGAM_32):
+        return None
     endian = '>' if magic in (MH_CIGAM_64, MH_CIGAM_32) else '<'
     is_64 = magic in (MH_MAGIC_64, MH_CIGAM_64)
     header_size = 32 if is_64 else 28
@@ -661,6 +663,14 @@ def _extract_entitlements_from_slice(data, offset):
     cs_magic, _, cs_count = struct.unpack_from('>III', data, sig_abs)
     if cs_magic != CS_MAGIC_SUPERBLOB or cs_count > 64:
         return None
+    return sig_abs, cs_count
+
+
+def _extract_entitlements_from_slice(data, offset):
+    sb = _get_code_signature_superblob(data, offset)
+    if sb is None:
+        return None
+    sig_abs, cs_count = sb
 
     for i in range(cs_count):
         idx_off = sig_abs + 12 + i * 8
@@ -679,6 +689,35 @@ def _extract_entitlements_from_slice(data, offset):
                     return parsed
             except Exception:
                 pass
+    return None
+
+
+def _extract_identifier_from_slice(data, offset):
+    sb = _get_code_signature_superblob(data, offset)
+    if sb is None:
+        return None
+    sig_abs, cs_count = sb
+
+    for i in range(cs_count):
+        idx_off = sig_abs + 12 + i * 8
+        if idx_off + 8 > len(data):
+            break
+        slot_type, blob_rel = struct.unpack_from('>II', data, idx_off)
+        if slot_type != 0:
+            continue
+        blob_abs = sig_abs + blob_rel
+        if blob_abs + 24 > len(data):
+            continue
+        b_magic, b_len = struct.unpack_from('>II', data, blob_abs)
+        if b_magic == CS_MAGIC_CODEDIRECTORY and b_len >= 24 and blob_abs + b_len <= len(data):
+            ident_off = struct.unpack_from('>I', data, blob_abs + 20)[0]
+            if 24 <= ident_off < b_len:
+                start = blob_abs + ident_off
+                end = data.find(b'\x00', start, blob_abs + b_len)
+                if end == -1:
+                    end = blob_abs + b_len
+                if end > start:
+                    return bytes(data[start:end]).decode('utf-8', errors='replace')
     return None
 
 
@@ -702,6 +741,28 @@ def extract_entitlements_from_binary(binary_path):
         return _extract_entitlements_from_slice(data, 0)
     except Exception as e:
         log_message(f"Failed to extract entitlements from binary: {e}", 'WARN')
+        return None
+
+
+def extract_identifier_from_binary(binary_path):
+    if not binary_path or not os.path.isfile(binary_path):
+        return None
+    try:
+        with open(binary_path, 'rb') as f:
+            data = f.read()
+        if len(data) < 4:
+            return None
+        magic = struct.unpack_from('>I', data, 0)[0]
+        if magic in (FAT_MAGIC, FAT_CIGAM, FAT_MAGIC_64, FAT_CIGAM_64):
+            slices = get_arch_slices(data)
+            ordered = sorted(slices, key=lambda s: not is_arm64_slice(s['cputype'], s['cpusubtype']))
+            for s in ordered:
+                res = _extract_identifier_from_slice(data, s['offset'])
+                if res:
+                    return res
+            return None
+        return _extract_identifier_from_slice(data, 0)
+    except Exception:
         return None
 
 
@@ -755,73 +816,6 @@ def _add_code_signature_to_slice(data, offset, sig_offset, sig_size):
         return True
     except Exception as e:
         log_message(f"Failed to add code signature: {e}", 'ERROR')
-        return False
-
-
-def inject_code_signature(binary_path, super_blob):
-    try:
-        with open(binary_path, 'rb') as f:
-            data = bytearray(f.read())
-    except Exception as e:
-        log_message(f"Failed to read binary: {e}", 'ERROR')
-        return False
-
-    if len(data) < 4 or not super_blob:
-        return False
-
-    magic = struct.unpack_from('>I', data, 0)[0]
-    if magic in (FAT_MAGIC, FAT_CIGAM, FAT_MAGIC_64, FAT_CIGAM_64):
-        slices = get_arch_slices(data)
-        if not slices:
-            return False
-        target_slices = [(i, s) for i, s in enumerate(slices) if is_arm64_slice(s['cputype'], s['cpusubtype'])]
-        if not target_slices:
-            log_message("No arm64 slice found in FAT binary", 'WARN')
-            return False
-
-        blob_positions = []
-        current_offset = len(data)
-        for _, s in target_slices:
-            current_offset = (current_offset + 7) & ~7
-            blob_positions.append((s['offset'], current_offset))
-            current_offset += len(super_blob)
-
-        data.extend(b'\x00' * (current_offset - len(data)))
-        endian = '>' if magic in (FAT_MAGIC, FAT_MAGIC_64) else '<'
-        is_fat_64 = magic in (FAT_MAGIC_64, FAT_CIGAM_64)
-        arch_size = 32 if is_fat_64 else 20
-        size_field_offset = 16 if is_fat_64 else 12
-        fmt_size = endian + ('Q' if is_fat_64 else 'I')
-
-        for (slice_offset, blob_abs_offset), (orig_index, s) in zip(blob_positions, target_slices):
-            if blob_abs_offset + len(super_blob) > len(data):
-                return False
-            data[blob_abs_offset:blob_abs_offset + len(super_blob)] = super_blob
-            local_sig_offset = blob_abs_offset - slice_offset
-            if not _add_code_signature_to_slice(data, s['offset'], local_sig_offset, len(super_blob)):
-                return False
-            new_slice_size = (blob_abs_offset + len(super_blob)) - slice_offset
-            fat_arch_size_offset = 8 + orig_index * arch_size + size_field_offset
-            if fat_arch_size_offset + (8 if is_fat_64 else 4) > len(data):
-                return False
-            struct.pack_into(fmt_size, data, fat_arch_size_offset, new_slice_size)
-    else:
-        aligned_offset = (len(data) + 7) & ~7
-        if aligned_offset + len(super_blob) > len(data) + 1024 * 1024:
-            return False
-        if len(data) < aligned_offset:
-            data.extend(b'\x00' * (aligned_offset - len(data)))
-        if not _add_code_signature_to_slice(data, 0, aligned_offset, len(super_blob)):
-            return False
-        data.extend(super_blob)
-
-    try:
-        with open(binary_path, 'wb') as f:
-            f.write(data)
-        os.chmod(binary_path, 0o755)
-        return True
-    except Exception as e:
-        log_message(f"Failed to write binary: {e}", 'ERROR')
         return False
 
 
@@ -1283,7 +1277,150 @@ def _encode_der_entitlements(ent_dict):
     return struct.pack('>II', CS_MAGIC_DER_ENTITLEMENT, 8 + len(payload)) + payload
 
 
-def _adhoc_sign_thin(slice_data, identifier, ent_blob=None, der_ent_blob=None):
+def _compute_exec_seg_flags(ent_dict):
+    flags = 0
+    if not isinstance(ent_dict, dict):
+        return flags
+    if ent_dict.get("get-task-allow") is True or ent_dict.get("run-unsigned-code") is True:
+        flags |= 0x010
+    if ent_dict.get("com.apple.private.cs.debugger") is True:
+        flags |= 0x020
+    if ent_dict.get("dynamic-codesigning") is True:
+        flags |= 0x040
+    if ent_dict.get("com.apple.private.skip-library-validation") is True:
+        flags |= 0x080
+    if ent_dict.get("com.apple.private.amfi.can-load-cdhash") is True:
+        flags |= 0x100
+    if ent_dict.get("com.apple.private.amfi.can-execute-cdhash") is True:
+        flags |= 0x200
+    return flags
+
+
+def _build_code_directory_blob(
+    hash_algo,
+    identifier,
+    team_id,
+    code_limit,
+    slice_data,
+    info_plist_data,
+    requirements_blob,
+    resource_dir_data,
+    ent_blob,
+    der_ent_blob,
+    exec_seg_base,
+    exec_seg_limit,
+    exec_seg_flags,
+    platform=0,
+    flags=0x00000002,
+):
+    if hash_algo == 'sha1':
+        hash_func = hashlib.sha1
+        hash_type = 1
+        hash_size = 20
+    else:
+        hash_func = hashlib.sha256
+        hash_type = 2
+        hash_size = 32
+
+    zero_hash = b'\x00' * hash_size
+    h1 = hash_func(info_plist_data).digest() if info_plist_data else zero_hash
+    h2 = hash_func(requirements_blob).digest() if requirements_blob else zero_hash
+    h3 = hash_func(resource_dir_data).digest() if resource_dir_data else zero_hash
+    h4 = zero_hash
+    h5 = hash_func(ent_blob).digest() if ent_blob else zero_hash
+    h6 = zero_hash
+    h7 = hash_func(der_ent_blob).digest() if der_ent_blob else zero_hash
+
+    if der_ent_blob:
+        n_special_slots = 7
+    elif ent_blob:
+        n_special_slots = 5
+    elif resource_dir_data:
+        n_special_slots = 3
+    elif requirements_blob:
+        n_special_slots = 2
+    elif info_plist_data:
+        n_special_slots = 1
+    else:
+        n_special_slots = 0
+
+    all_slots = [None, h1, h2, h3, h4, h5, h6, h7]
+    special_hashes = bytearray()
+    for s_idx in range(n_special_slots, 0, -1):
+        special_hashes.extend(all_slots[s_idx])
+
+    ident_bytes = (identifier or "adhoc").encode('utf-8') + b'\x00'
+    team_bytes = (team_id.encode('utf-8') + b'\x00') if team_id else b""
+
+    cd_header_size = 88
+    ident_offset = cd_header_size
+    if team_bytes:
+        team_offset = ident_offset + len(ident_bytes)
+        special_hashes_start = team_offset + len(team_bytes)
+        team_id_offset_val = team_offset
+    else:
+        team_id_offset_val = 0
+        special_hashes_start = ident_offset + len(ident_bytes)
+
+    hash_offset = special_hashes_start + (n_special_slots * hash_size)
+
+    cs_page_pow = 12
+    cs_page_size = 1 << cs_page_pow
+    n_code_slots = (code_limit + cs_page_size - 1) // cs_page_size
+    cd_length = hash_offset + (n_code_slots * hash_size)
+
+    cd_header = struct.pack(
+        '>IIIIIIIIIBBBBIIIIQQQQ',
+        CS_MAGIC_CODEDIRECTORY,
+        cd_length,
+        0x00020400,
+        flags,
+        hash_offset,
+        ident_offset,
+        n_special_slots,
+        n_code_slots,
+        code_limit,
+        hash_size,
+        hash_type,
+        platform,
+        cs_page_pow,
+        0,
+        0,
+        team_id_offset_val,
+        0,
+        0,
+        exec_seg_base,
+        exec_seg_limit,
+        exec_seg_flags,
+    )
+
+    code_hashes = bytearray()
+    for page_off in range(0, code_limit, cs_page_size):
+        chunk = slice_data[page_off:min(page_off + cs_page_size, code_limit)]
+        code_hashes.extend(hash_func(chunk).digest())
+
+    cd_blob = bytearray(cd_header)
+    cd_blob.extend(ident_bytes)
+    if team_bytes:
+        cd_blob.extend(team_bytes)
+    cd_blob.extend(special_hashes)
+    cd_blob.extend(code_hashes)
+    return bytes(cd_blob)
+
+
+def _adhoc_sign_thin(
+    slice_data,
+    identifier,
+    ent_blob=None,
+    der_ent_blob=None,
+    exec_flags_extra=0,
+    info_plist_data=None,
+    resource_dir_data=None,
+    team_id=None,
+    platform=0,
+    include_sha1=True,
+    extra_flags=0,
+):
     _, slice_data = _strip_code_sig_thin(bytearray(slice_data))
 
     if len(slice_data) < 32:
@@ -1308,33 +1445,80 @@ def _adhoc_sign_thin(slice_data, identifier, ent_blob=None, der_ent_blob=None):
     if len(slice_data) < code_limit:
         slice_data.extend(b'\x00' * (code_limit - len(slice_data)))
 
-    ident_bytes = (identifier or "adhoc").encode('utf-8') + b'\x00'
-    requirements_blob = struct.pack('>III', CS_MAGIC_REQUIREMENTS, 12, 0)
+    cmd_offset = header_size
+    end_cmds = min(len(slice_data), cmd_offset + sizeofcmds)
 
-    if ent_blob and der_ent_blob:
-        n_special_slots = 7
-    elif ent_blob:
-        n_special_slots = 5
+    exec_left = None
+    exec_right = 0
+    text_base = 0
+    text_limit = 0
+    exec_seg_flags = (1 if filetype == 2 else 0) | exec_flags_extra
+    page_align = 0x4000 if (is_64 and cputype == ARM64_CPUTYPE) else 0x1000
+
+    for _ in range(ncmds):
+        if cmd_offset + 8 > end_cmds:
+            break
+        cmd, cmdsize = struct.unpack_from(endian + 'II', slice_data, cmd_offset)
+        if cmdsize < 8 or cmd_offset + cmdsize > end_cmds:
+            break
+        if cmd == LC_SEGMENT_64 and cmdsize >= 64:
+            segname = slice_data[cmd_offset + 8:cmd_offset + 24].rstrip(b'\x00')
+            _, _, fileoff, filesize = struct.unpack_from(endian + 'QQQQ', slice_data, cmd_offset + 24)
+            initprot = struct.unpack_from(endian + 'I', slice_data, cmd_offset + 60)[0]
+            if (initprot & 4) != 0 and filesize > 0:
+                exec_left = fileoff if exec_left is None else min(exec_left, fileoff)
+                exec_right = max(exec_right, fileoff + filesize)
+            if segname == b'__TEXT':
+                text_base = fileoff
+                text_limit = filesize
+        elif cmd == LC_SEGMENT and cmdsize >= 48:
+            segname = slice_data[cmd_offset + 8:cmd_offset + 24].rstrip(b'\x00')
+            _, _, fileoff, filesize = struct.unpack_from(endian + 'IIII', slice_data, cmd_offset + 24)
+            initprot = struct.unpack_from(endian + 'I', slice_data, cmd_offset + 44)[0]
+            if (initprot & 4) != 0 and filesize > 0:
+                exec_left = fileoff if exec_left is None else min(exec_left, fileoff)
+                exec_right = max(exec_right, fileoff + filesize)
+            if segname == b'__TEXT':
+                text_base = fileoff
+                text_limit = filesize
+        cmd_offset += cmdsize
+
+    if exec_left is not None and exec_right >= exec_left:
+        exec_seg_base = exec_left
+        exec_seg_limit = exec_right - exec_left
     else:
-        n_special_slots = 2
+        exec_seg_base = text_base
+        exec_seg_limit = text_limit
 
-    cs_page_pow = 12
-    cs_page_size = 1 << cs_page_pow
-    n_code_slots = (code_limit + cs_page_size - 1) // cs_page_size
+    requirements_blob = struct.pack('>III', CS_MAGIC_REQUIREMENTS, 12, 0)
+    cd_flags = 0x00000002 | extra_flags
 
-    cd_header_size = 88
-    ident_offset = cd_header_size
-    hash_offset = ident_offset + len(ident_bytes) + n_special_slots * 32
-    cd_length = hash_offset + n_code_slots * 32
+    cd_sha256 = _build_code_directory_blob(
+        'sha256', identifier, team_id, code_limit, slice_data,
+        info_plist_data, requirements_blob, resource_dir_data,
+        ent_blob, der_ent_blob, exec_seg_base, exec_seg_limit, exec_seg_flags,
+        platform=platform, flags=cd_flags
+    )
 
-    slot_entries = [(0, cd_length), (2, len(requirements_blob))]
+    cd_sha1 = None
+    if include_sha1:
+        cd_sha1 = _build_code_directory_blob(
+            'sha1', identifier, team_id, code_limit, slice_data,
+            info_plist_data, requirements_blob, resource_dir_data,
+            ent_blob, der_ent_blob, exec_seg_base, exec_seg_limit, exec_seg_flags,
+            platform=platform, flags=cd_flags
+        )
+
+    slot_entries = [(0, cd_sha256), (2, requirements_blob)]
     if ent_blob:
-        slot_entries.append((5, len(ent_blob)))
+        slot_entries.append((5, ent_blob))
     if der_ent_blob:
-        slot_entries.append((7, len(der_ent_blob)))
+        slot_entries.append((7, der_ent_blob))
+    if cd_sha1:
+        slot_entries.append((0x1000, cd_sha1))
 
     super_header_size = 12 + len(slot_entries) * 8
-    sig_size = super_header_size + sum(sz for _, sz in slot_entries)
+    sig_size = super_header_size + sum(len(b) for _, b in slot_entries)
 
     if not _add_code_signature_to_slice(slice_data, 0, code_limit, sig_size):
         return False, slice_data
@@ -1344,11 +1528,6 @@ def _adhoc_sign_thin(slice_data, identifier, ent_blob=None, der_ent_blob=None):
     cmd_offset = header_size
     end_cmds = min(len(slice_data), cmd_offset + sizeofcmds)
 
-    exec_seg_base = 0
-    exec_seg_limit = 0
-    exec_seg_flags = 1 if filetype == 2 else 0
-    page_align = 0x4000 if (is_64 and cputype == ARM64_CPUTYPE) else 0x1000
-
     for _ in range(ncmds):
         if cmd_offset + 8 > end_cmds:
             break
@@ -1357,91 +1536,46 @@ def _adhoc_sign_thin(slice_data, identifier, ent_blob=None, der_ent_blob=None):
             break
         if cmd == LC_SEGMENT_64 and cmdsize >= 56:
             segname = slice_data[cmd_offset + 8:cmd_offset + 24].rstrip(b'\x00')
-            _, _, fileoff, filesize = struct.unpack_from(endian + 'QQQQ', slice_data, cmd_offset + 24)
-            if segname == b'__TEXT':
-                exec_seg_base = fileoff
-                exec_seg_limit = filesize
-            elif segname == b'__LINKEDIT':
+            fileoff = struct.unpack_from(endian + 'Q', slice_data, cmd_offset + 40)[0]
+            if segname == b'__LINKEDIT':
                 new_filesize = max(0, (code_limit + sig_size) - fileoff)
                 new_vmsize = ((new_filesize + page_align - 1) // page_align) * page_align if new_filesize > 0 else 0
                 struct.pack_into(endian + 'Q', slice_data, cmd_offset + 32, new_vmsize)
                 struct.pack_into(endian + 'Q', slice_data, cmd_offset + 48, new_filesize)
         elif cmd == LC_SEGMENT and cmdsize >= 40:
             segname = slice_data[cmd_offset + 8:cmd_offset + 24].rstrip(b'\x00')
-            _, _, fileoff, filesize = struct.unpack_from(endian + 'IIII', slice_data, cmd_offset + 24)
-            if segname == b'__TEXT':
-                exec_seg_base = fileoff
-                exec_seg_limit = filesize
-            elif segname == b'__LINKEDIT':
+            fileoff = struct.unpack_from(endian + 'I', slice_data, cmd_offset + 32)[0]
+            if segname == b'__LINKEDIT':
                 new_filesize = max(0, (code_limit + sig_size) - fileoff)
                 new_vmsize = ((new_filesize + page_align - 1) // page_align) * page_align if new_filesize > 0 else 0
                 struct.pack_into(endian + 'I', slice_data, cmd_offset + 28, new_vmsize)
                 struct.pack_into(endian + 'I', slice_data, cmd_offset + 36, new_filesize)
         cmd_offset += cmdsize
 
-    cd_header = struct.pack(
-        '>IIIIIIIIIBBBBIIIIQQQQ',
-        CS_MAGIC_CODEDIRECTORY,
-        cd_length,
-        0x00020400,
-        0x00000002,
-        hash_offset,
-        ident_offset,
-        n_special_slots,
-        n_code_slots,
-        code_limit,
-        32,
-        2,
-        0,
-        cs_page_pow,
-        0,
-        0,
-        0,
-        0,
-        0,
-        exec_seg_base,
-        exec_seg_limit,
-        exec_seg_flags,
-    )
-
-    zero32 = b'\x00' * 32
-    req_hash = hashlib.sha256(requirements_blob).digest()
-    if ent_blob and der_ent_blob:
-        ent_hash = hashlib.sha256(ent_blob).digest()
-        der_ent_hash = hashlib.sha256(der_ent_blob).digest()
-        special_hashes = der_ent_hash + zero32 + ent_hash + zero32 + zero32 + req_hash + zero32
-    elif ent_blob:
-        ent_hash = hashlib.sha256(ent_blob).digest()
-        special_hashes = ent_hash + zero32 + zero32 + req_hash + zero32
-    else:
-        special_hashes = req_hash + zero32
-
-    code_hashes = bytearray()
-    for page_off in range(0, code_limit, cs_page_size):
-        chunk = slice_data[page_off:min(page_off + cs_page_size, code_limit)]
-        code_hashes.extend(hashlib.sha256(chunk).digest())
-
-    cd_blob = cd_header + ident_bytes + special_hashes + bytes(code_hashes)
-
-    blobs_data = [cd_blob, requirements_blob]
-    if ent_blob:
-        blobs_data.append(ent_blob)
-    if der_ent_blob:
-        blobs_data.append(der_ent_blob)
-
     super_blob = bytearray(struct.pack('>III', CS_MAGIC_SUPERBLOB, sig_size, len(slot_entries)))
     cur_blob_off = super_header_size
-    for (slot_id, _), blob_bytes in zip(slot_entries, blobs_data):
+    for slot_id, blob_bytes in slot_entries:
         super_blob.extend(struct.pack('>II', slot_id, cur_blob_off))
         cur_blob_off += len(blob_bytes)
-    for blob_bytes in blobs_data:
+    for _, blob_bytes in slot_entries:
         super_blob.extend(blob_bytes)
 
     slice_data.extend(super_blob)
     return True, slice_data
 
 
-def adhoc_sign_binary(binary_path, identifier=None, entitlements_data=None, preserve_entitlements=True):
+def adhoc_sign_binary(
+    binary_path,
+    identifier=None,
+    entitlements_data=None,
+    preserve_entitlements=True,
+    info_plist_data=None,
+    resource_dir_data=None,
+    team_id=None,
+    platform=0,
+    include_sha1=True,
+    extra_flags=0,
+):
     try:
         if not os.path.isfile(binary_path):
             return False
@@ -1449,10 +1583,13 @@ def adhoc_sign_binary(binary_path, identifier=None, entitlements_data=None, pres
         if entitlements_data is None and preserve_entitlements:
             entitlements_data = extract_entitlements_from_binary(binary_path)
 
+        if identifier is None and preserve_entitlements:
+            identifier = extract_identifier_from_binary(binary_path)
+
+        ent_dict = None
         ent_blob = None
         der_ent_blob = None
         if entitlements_data:
-            ent_dict = None
             if isinstance(entitlements_data, dict):
                 ent_dict = entitlements_data
                 xml_bytes = plistlib.dumps(entitlements_data, fmt=plistlib.FMT_XML)
@@ -1472,6 +1609,10 @@ def adhoc_sign_binary(binary_path, identifier=None, entitlements_data=None, pres
             if isinstance(ent_dict, dict):
                 der_ent_blob = _encode_der_entitlements(ent_dict)
 
+        if not team_id and ent_dict:
+            team_id = ent_dict.get("com.apple.developer.team-identifier")
+
+        exec_flags_extra = _compute_exec_seg_flags(ent_dict)
         ident = identifier or os.path.basename(binary_path)
 
         with open(binary_path, 'rb') as f:
@@ -1490,7 +1631,19 @@ def adhoc_sign_binary(binary_path, identifier=None, entitlements_data=None, pres
             any_signed = False
             for s in slices:
                 s_bytes = bytearray(data[s['offset']:s['offset'] + s['size']])
-                ok, new_s = _adhoc_sign_thin(s_bytes, ident, ent_blob=ent_blob, der_ent_blob=der_ent_blob)
+                ok, new_s = _adhoc_sign_thin(
+                    s_bytes,
+                    ident,
+                    ent_blob=ent_blob,
+                    der_ent_blob=der_ent_blob,
+                    exec_flags_extra=exec_flags_extra,
+                    info_plist_data=info_plist_data,
+                    resource_dir_data=resource_dir_data,
+                    team_id=team_id,
+                    platform=platform,
+                    include_sha1=include_sha1,
+                    extra_flags=extra_flags,
+                )
                 if ok:
                     any_signed = True
                 processed_slices.append((s, new_s))
@@ -1500,14 +1653,30 @@ def adhoc_sign_binary(binary_path, identifier=None, entitlements_data=None, pres
 
             final_data = _repack_fat(magic, endian, slices, processed_slices)
         else:
-            ok, final_data = _adhoc_sign_thin(data, ident, ent_blob=ent_blob, der_ent_blob=der_ent_blob)
+            ok, final_data = _adhoc_sign_thin(
+                data,
+                ident,
+                ent_blob=ent_blob,
+                der_ent_blob=der_ent_blob,
+                exec_flags_extra=exec_flags_extra,
+                info_plist_data=info_plist_data,
+                resource_dir_data=resource_dir_data,
+                team_id=team_id,
+                platform=platform,
+                include_sha1=include_sha1,
+                extra_flags=extra_flags,
+            )
             if not ok:
                 return False
 
         with open(binary_path, 'wb') as f:
             f.write(final_data)
         os.chmod(binary_path, 0o755)
-        log_message(f"Ad-Hoc signed: {os.path.basename(binary_path)} (id={ident}, der={'yes' if der_ent_blob else 'no'})", 'INFO')
+        log_message(
+            f"Ad-Hoc signed: {os.path.basename(binary_path)} "
+            f"(id={ident}, team={team_id or 'none'}, flags=0x{exec_flags_extra:X}, sha1={'yes' if include_sha1 else 'no'}, der={'yes' if der_ent_blob else 'no'})",
+            'INFO'
+        )
         return True
     except Exception as e:
         log_message(f"Failed to ad-hoc sign binary: {e}", 'ERROR')
