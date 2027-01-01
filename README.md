@@ -682,7 +682,7 @@ Run inside the Python Console (`15 → 7 → 9`):
 
 ## 🗜️ Zstandard & Archive Extraction
 
-Ready for modern Rootless tweak packages:
+Ready for modern tweak packages:
 
 - **`.deb` extraction** — built-in `ar` container parser opens packages without external binaries.
 - **`.zst` support** — `core/zstd_lite.py` decompresses `data.tar.zst` and `control.tar.zst` in pure Python (full RFC 8878 implementation: FSE, Huffman, dictionaries, sliding window, and `XXH64` checksum verification) with no subprocesses, bypassing iOS sandbox restrictions.
