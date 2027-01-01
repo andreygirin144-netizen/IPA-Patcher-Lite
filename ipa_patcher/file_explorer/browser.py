@@ -5,11 +5,19 @@ import plistlib
 
 from utils import color_print, ask_input, ask_yes_no, log_message
 from core import is_macho_binary
-from i18n import t
+from i18n import t, get_lang
 from .utils import is_safe_path, format_file_size, count_items_in_dir, is_text_extension
 from .backups import cleanup_backups
 from .macho_tools import handle_macho_file
 from .file_actions import handle_file_actions, cleanup_all_temp_files
+
+
+def _tr(key, ru_text, en_text, **kwargs):
+    val = t(key, **kwargs)
+    if val == key:
+        tpl = ru_text if get_lang() == "ru" else en_text
+        return tpl.format(**kwargs) if kwargs else tpl
+    return val
 
 
 def cleanup_backups_in_app(app_dir: str) -> int:
@@ -315,6 +323,17 @@ def start_interactive_explorer(app_dir: str) -> tuple:
                             color_print(t("fe_br_sum_dep_chg", file=change.get('file', t("fe_br_binary_word"))), 'green')
                             color_print(f"    {change['old']}", 'red')
                             color_print(f"    -> {change['new']}", 'green')
+                        elif change['type'] == 'macho_patch':
+                            color_print(
+                                _tr(
+                                    "fe_br_sum_macho_patch",
+                                    "  Mach-O патч ({file}):",
+                                    "  Mach-O patch ({file}):",
+                                    file=change.get('file', t("fe_br_binary_word")),
+                                ),
+                                'green',
+                            )
+                            color_print(f"    {change['old']} -> {change['new']}", 'green')
                         elif change['type'] == 'macho_add_dependency':
                             color_print(t("fe_br_sum_dep_add", file=change.get('file', t("fe_br_binary_word")), path=change['path']), 'green')
                         elif change['type'] == 'plist_change':
