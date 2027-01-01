@@ -116,7 +116,6 @@ class Arm64Disassembler:
         }
         arr_fp = {(0, 0): "2S", (1, 0): "4S", (1, 1): "2D"}
 
-        # SIMD Three Same (integer, logic, float)
         if (insn & 0x9F200400) == 0x0E200400:
             q = (insn >> 30) & 1
             u = (insn >> 29) & 1
@@ -190,7 +189,6 @@ class Arm64Disassembler:
                         idx2 = imm4 >> tz
                         return "INS", f"V{rd}.{ts}[{idx1}], V{rn}.{ts}[{idx2}]", ""
 
-        # SIMD Modified Immediate (MOVI, vector FMOV, ORR, BIC)
         if (insn & 0x9FF80400) == 0x0F000400:
             q = (insn >> 30) & 1
             op = (insn >> 29) & 1
@@ -224,7 +222,6 @@ class Arm64Disassembler:
                 sh_s = f", LSL #{sh}" if sh else ""
                 return "MOVI", f"V{rd}.{arr}, #0x{imm8:X}{sh_s}", ""
 
-        # SIMD Two-Register Miscellaneous (CNT, NOT, REV, ABS, NEG, FABS, FNEG, FSQRT)
         if (insn & 0x9F3E0C00) == 0x0E200800:
             q = (insn >> 30) & 1
             u = (insn >> 29) & 1
