@@ -9,7 +9,7 @@
 [![a-Shell mini](https://img.shields.io/badge/a--Shell-mini-FF8C00?style=flat-square)](https://apps.apple.com/app/a-shell-mini/id1543537943)
 [![Platform](https://img.shields.io/badge/Platform-iOS%2FiPadOS%20%7C%20macOS%20%7C%20Linux%20%7C%20Windows-lightgrey?style=flat-square)]()
 [![No Dependencies](https://img.shields.io/badge/Dependencies-0%20(Zero--pip)-22C55E?style=flat-square)]()
-[![Version](https://img.shields.io/badge/Version-1.2.5-blue?style=flat-square)]()
+[![Version](https://img.shields.io/badge/Version-1.2.6-blue?style=flat-square)]()
 [![License GPLv3](https://img.shields.io/badge/License-GPLv3-red?style=flat-square)](LICENSE)
 
 **Распаковка → Редактирование → Менеджер субстратов (свой субстрат / ElleKit) → Инъекция нескольких твиков (`.deb` / `.zst` / `.dylib`) → Глубокое удаление твиков → Патчи Mach-O (ASLR 32-бит / Strip основного бинарника + `.appex` + всех Mach-O / Ad-Hoc / полная Ad-Hoc подпись бандла с `_CodeSignature/CodeResources`, специальными слотами -1/-2/-3/-5/-7, двойными SHA-1/SHA-256, TeamID, динамическими `execSegFlags`, XML+DER) → Расширенные патчи → Hex-патчер (браузер папок и поиск, VA/Offset, расширенный ARM64-дизассемблер с FP, полным SIMD/NEON и `arm64e` PAC, улучшенный деманглер C++/Swift 5, Recon с `__objc_methname` и Swift/ObjC, XREFs по `@selector(...)`, пресеты ARM64, Python-консоль `BinaryView`, кеш `.bndb`, CFG и HTML-просмотрщик с вкладками `Graph`/`Pseudo-C`, SSA Micro-IL, ARM64-ассемблер, итеративный анализ типов по графу вызовов, экспорт скриптов для IDA Pro / Binary Ninja / Ghidra, автогенератор хуков Frida и `.py`-плагины) → Редактор баз SQLite → Сборка `.ipa` / `.tipa` → Передача файлов по Wi-Fi**
