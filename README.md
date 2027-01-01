@@ -2,17 +2,17 @@
 
 # ⚙️ IPA Patcher Lite
 
-### Standalone local patcher for modifying `.ipa` and `.tipa` files in pure Python — no compiler, zero external dependencies
+### Standalone local patcher, reverse engineering suite & bundle signer for modifying `.ipa` and `.tipa` files in pure Python — no compiler, zero external dependencies
 
 [![Python 3.8+](https://img.shields.io/badge/Python-3.8+-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![Pythonista 3](https://img.shields.io/badge/Pythonista-3.4+-FF6B35?style=flat-square)](http://omz-software.com/pythonista/)
 [![a-Shell mini](https://img.shields.io/badge/a--Shell-mini-FF8C00?style=flat-square)](https://apps.apple.com/app/a-shell-mini/id1543537943)
 [![Platform](https://img.shields.io/badge/Platform-iOS%2FiPadOS%20%7C%20macOS%20%7C%20Linux%20%7C%20Windows-lightgrey?style=flat-square)]()
 [![No Dependencies](https://img.shields.io/badge/Dependencies-0%20(Zero--pip)-22C55E?style=flat-square)]()
-[![Version](https://img.shields.io/badge/Version-1.2.5-blue?style=flat-square)]()
+[![Version](https://img.shields.io/badge/Version-1.2.6-blue?style=flat-square)]()
 [![License GPLv3](https://img.shields.io/badge/License-GPLv3-red?style=flat-square)](LICENSE)
 
-**Unpacking → Editing → Substrate Manager (custom substrate / ElleKit) → Multi-tweak injection (`.deb` / `.zst` / `.dylib`) → Deep tweak removal → Mach-O patches (ASLR 32-bit / Strip main + `.appex` + all Mach-O / Ad-Hoc with XML+DER) → Advanced patches → Hex Patcher (Folder Browser & Search, VA/Offset, expanded ARM64 disassembler with FP/SIMD & `arm64e` PAC, upgraded C++/Swift 5 demangler, Recon with `__objc_methname` & Swift/ObjC, `@selector(...)` XREFs, ARM64 presets, `BinaryView` Python console, `.bndb` cache, CFG & tabbed `Graph`/`Pseudo-C` HTML viewer, SSA Micro-IL, ARM64 assembler & `.py` plugins) → SQLite database editor → Rebuilding `.ipa` / `.tipa` → Wi-Fi Web Transfer**
+**Unpacking → Editing → Substrate Manager (custom substrate / ElleKit) → Multi-tweak injection (`.deb` / `.zst` / `.dylib`) → Deep tweak removal → Mach-O patches (ASLR 32-bit / Strip main + `.appex` + all Mach-O / Ad-Hoc / Full Bundle Ad-Hoc with `_CodeSignature/CodeResources`, Special Slots -1/-2/-3/-5/-7, Dual SHA-1/SHA-256, TeamID, dynamic `execSegFlags`, with XML+DER) → Advanced patches → Hex Patcher (Folder Browser & Search, VA/Offset, expanded ARM64 disassembler with FP & full/SIMD & `arm64e` PAC, upgraded C++/Swift 5 demangler, Recon with `__objc_methname` & Swift/ObjC, `@selector(...)` XREFs, ARM64 presets, `BinaryView` Python console, `.bndb` cache, CFG & tabbed `Graph`/`Pseudo-C` HTML viewer, SSA Micro-IL, ARM64 assembler, iterative Callgraph Type Analysis, IDA Pro / Binary Ninja / Ghidra script exporters, auto Frida hook generator & `.py` plugins) → SQLite database editor → Rebuilding `.ipa` / `.tipa` → Wi-Fi Web Transfer**
 
 </div>
 
@@ -33,6 +33,8 @@
 - [Icon Replacement: 5 Methods](#-icon-replacement-5-methods)
 - [Tweak Injection in Detail](#-tweak-injection-in-detail)
 - [Deep Removal of Injected Tweaks](#-deep-removal-of-injected-tweaks)
+- [Full Bundle Ad-Hoc Signing (mini-ldid) & Special Slots](#-full-bundle-ad-hoc-signing-mini-ldid--special-slots)
+- [Desktop Reverse Engineering Interop: IDA, Binary Ninja, Ghidra & Frida](#-desktop-reverse-engineering-interop-ida-binary-ninja-ghidra--frida)
 - [Mach-O Patches: ASLR, Strip & Ad-Hoc Signing (mini-ldid)](#-mach-o-patches-aslr-strip--ad-hoc-signing-mini-ldid)
 - [Zstandard & Archive Extraction](#-zstandard--archive-extraction)
 - [Substrate Manager: Custom Substrate & ElleKit](#-substrate-manager-custom-substrate--ellekit)
@@ -60,6 +62,10 @@
 
 **IPA Patcher Lite** is a portable CLI tool for local analysis, modification, reverse engineering, and tweak injection into `.ipa` and `.tipa` (TrollStore) packages. It can change app identifiers and metadata (including **app name localization in `InfoPlist.strings`**), configure entitlements (**with extraction of base entitlements directly from the binary**), replace app icons (masking `Assets.car` instead of deleting it), enable file sharing, perform **multi-tweak injection** (`.dylib`, MobileSubstrate packages, `.deb`, `.zst`, frameworks) with selectable load command types (`LOAD` / `WEAK` / `REEXPORT` / `UPWARD`), **selective `.appex` injection**, and **any custom substrate (`sb.dylib`)**, **deeply scan and remove injected tweaks**, apply advanced patches (lowering minimum iOS version **in both `Info.plist` and Mach-O `LC_BUILD_VERSION`**, removing device restrictions, stripping plugins), **remove ASLR (`MH_PIE`, guarded for 32-bit only), strip code signatures (`strip`) across main executables, `.appex` extensions, and embedded Mach-O binaries, and apply Ad-Hoc signing (XML + ASN.1 DER)**, edit and analyze binaries via the built-in Hex Patcher (**with an interactive folder browser & recursive search, Pure-Python ARM64 disassembler covering FP/SIMD arithmetic, `CCMP`/`CCMN`, variable shifts, widening multiplies, bit ops, and `arm64e` PAC/TLS instructions, upgraded Itanium C++ & Swift 5 demangler, symbol/ObjC/`__objc_methname`/Swift-type/C-string `Recon`, `LC_DYLD_CHAINED_FIXUPS` and `LC_DYLD_INFO` support, cross-reference finder `XREFs` with native `@selector(...)` support, `VA ↔ Offset` calculator, ARM64 quick presets, plus an interactive Python console with `BinaryView` API, SQLite `.bndb` cache with persistent user renames & comments, `CFG` & interactive tabbed `Graph` / `Pseudo-C` HTML/SVG viewer with drag-to-pan and click-to-copy VA, SSA Micro-IL, structured `Pseudo-C` decompiler with loops, `switch`/jump-table recovery & FP struct return propagation, built-in ARM64 assembler, and `.py` plugin runner**), browse and edit files inside `.app` via an interactive file manager, **edit embedded SQLite databases (`.db`, `.sqlite`, `.sqlite3`, including `sqlite_master`)**, thin 32-bit architectures, receive files over Wi-Fi via **Web Transfer**, restore from backups, and prepare packages for **SideStore**, **AltStore**, or **TrollStore** — with no jailbreak, compiler, or third-party dependencies.
 
+The built-in **mini-ldid engine** is written entirely in pure Python, generating `_CodeSignature/CodeResources` with SHA-1 and SHA-256 digests over all bundle resources, populating special slots in `CodeDirectory` (slot `-1` `Info.plist`, slot `-2` Requirements, slot `-3` `CodeResources`, slot `-5` XML entitlements, slot `-7` Apple CoreEntitlements v1 ASN.1 DER container), writing dual CodeDirectories (`CSSLOT_CODEDIRECTORY` slot 0 + `CSSLOT_ALTERNATE` slot `0x1000`), calculating dynamic `execSegFlags` based on capabilities (JIT, `AllowUnsigned`, debugger), and embedding native `TeamID` strings (`teamIDOffset`).
+
+The reverse engineering environment also includes **full SIMD/NEON vector decoding**, iterative callgraph type analysis, and **desktop interoperability**: exporters of Python scripts for **IDA Pro (`export_ida_py`)**, **Binary Ninja (`export_binja_py`)** and **Ghidra (`export_ghidra_py`)**, plus **Frida hook generation (`gen_frida_hook`)**.
+
 The project is built around the **Zero Dependencies** philosophy: no `pip install` required. All low-level operations — Mach-O and FAT/FAT64 parsing, `LC_LOAD_DYLIB` injection, Ad-Hoc signing (`CS_CodeDirectory` + SHA-256 + ASN.1 DER), in-memory byte-level string patching, Zstandard and `ar` archive decoding, ARM64 disassembly/assembly, C++/Swift 5 demangling, SSA decompilation, CFG construction & interactive HTML/SVG export, `LC_DYLD_CHAINED_FIXUPS` decoding and XREF scanning, `Assets.car` B-tree token masking, and built-in SQLite management — are implemented purely using the Python standard library and native iOS system APIs.
 
 The script is optimized to run locally on iPhone and iPad (**Pythonista 3**, **a-Shell mini**), and also works natively on macOS, Linux, and Windows. The runtime environment is detected via `try/except import` and `sys.platform`, automatically adapting archive extraction, file pickers, and available system features (e.g., Share Sheet and `ui.WebView` are available in Pythonista on iOS). All filesystem and archive operations are protected against directory traversal and enforce size/structure limits so they will not crash or corrupt binaries on malformed or hostile inputs.
@@ -78,7 +84,7 @@ The script is optimized to run locally on iPhone and iPad (**Pythonista 3**, **a
 | 🔑 **Bundle ID Changing** | Cascades the new identifier across the main `Info.plist`, all `PlugIns/*.appex`, `Watch/*.app`, and any nested `.appex` bundles inside `.app` |
 | 🧬 **Deep Bundle ID & Version Patching** | Unified string patcher across all Mach-O binaries (with `\x00` padding) and plain text files (no null padding) up to 200 MB; exact match counter |
 | 🔐 **Entitlements Configuration** | Generates `entitlements.plist` with auto-detected Team ID from `embedded.mobileprovision` **and extraction of existing entitlements from the binary (`LC_CODE_SIGNATURE`)**; Free & Paid Apple IDs; strips conflicting App Groups / iCloud keys; JIT and Extended Virtual Memory; TrollStore flags for `.tipa` |
-| ✍️ **Ad-Hoc Signing (mini-ldid) + DER** | Built-in pure-Python `CS_SuperBlob` / `CS_CodeDirectory` v`0x20400` generator with 4 KB page SHA-256 hashes, embedding `entitlements.plist` into both **XML (slot `-5`) and ASN.1 DER (slot `-7`)**; supports thin and FAT/FAT64 binaries; symlink/`realpath` deduplication for batch signing |
+| ✍️ **Ad-Hoc Signing (mini-ldid) + DER** | Built-in pure-Python `CS_SuperBlob` / `CS_CodeDirectory` v`0x20400` generator with 4 KB page SHA-256 hashes, embedding `entitlements.plist` into both **XML (slot `-5`) and ASN.1 DER (slot `-7`)**; supports thin and FAT/FAT64 binaries; symlink/`realpath` deduplication for batch signing · **Full bundle mode:** `_CodeSignature/CodeResources` (SHA-1 + SHA-256), Special Slots (-1, -2, -3, -5, -7), dual-hash `CSSLOT_ALTERNATE` (`0x1000`), embedded `TeamID`, dynamic `execSegFlags`, Apple CoreEntitlements v1 DER; single-binary and full-bundle modes |
 | 🛡️ **ASLR Removal (32-bit Guard) & Batch Signature Strip** | **Menu 21 & Mach-O Tools (9, 10):** clears `MH_PIE` (**hard safety guard: blocked for 64-bit / universal binaries, 32-bit only**) and strips `LC_CODE_SIGNATURE` with safe tail truncation, `__LINKEDIT` recalculation, FAT/FAT64 repacking, **plus `.app`-wide scanning to strip `.appex` extensions or all embedded Mach-O files** |
 | 📁 **File Sharing: 3 Modes** | Legacy (`UIFileSharingEnabled`), Modern iOS 14+ (`LSSupportsOpeningDocumentsInPlace`), or Hybrid (both keys); `UISupportsDocumentBrowser` is always enabled |
 | 🖼️ **Hybrid Icon Replacement** | 5 methods: Hybrid (`Assets.car` masking + loose icons), Mask `Assets.car` only, Loose icons only, Standard replacement, Delete `Assets.car`. Masking (`AppIcon` → `XppIcon`) prevents crashes on iOS 15–17+ |
@@ -99,8 +105,8 @@ The script is optimized to run locally on iPhone and iPad (**Pythonista 3**, **a
 | 🧵 **Binary String Patching** | Byte-for-byte load path patching preserving length with `\x00` padding via `mmap` |
 | 🛠️ **Advanced Patches** | Lowers `MinimumOSVersion` (**in both `Info.plist` and Mach-O `LC_BUILD_VERSION` / `LC_VERSION_MIN_IPHONEOS`**), removes `UISupportedDevices`, `PlugIns`, Apple Watch, `CFBundleURLTypes`, white icon fix |
 | 📝 **Advanced JSON Editing** | Exports the entire `Info.plist` to a temporary JSON file for editing in any text editor |
-| 🔧 **Hex Patcher, ARM64 Disassembler, Demangler, Recon & XREFs** | **Interactive folder browser & recursive search (`15 → 3`)**, HEX/string/mask search & replace, case-insensitive search, semantic string cards, `VA ↔ Offset` calculator, **ARM64 Quick Patcher** (`RET`, `NOP`, `BOOL`, `INT32/64`, `FLOAT32/64`, `B <VA>`), **expanded Pure-Python ARM64 Disassembler** (FP/SIMD `LDUR`/`STUR`, `LDNP`/`STNP`, FP math/conversions, `CCMP`/`CCMN`, variable shifts, `SMADDL`/`UMADDL`/`SMULH`/`UMULH`, `CLZ`/`REV*`/`RBIT`/`EXTR`, `arm64e` PAC, `DSB`/`DMB`/`ISB`, `MRS TPIDR*`), **upgraded C++ & Swift 5 Demangler** (fixed `std::`, template `self.subs`, RTTI/vtable, thunks, Swift 5 structural parser with generics & metadata tags), **Recon** (`LC_SYMTAB`, `__stubs`/`__got` + `LC_DYLD_CHAINED_FIXUPS` & `LC_DYLD_INFO`, ObjC, **`__objc_methname`**, `__cstring`), **XREFs scanner** (direct, indirect via `__objc_selrefs`/`__cfstring`/`__got`, and **`@selector(...)`**), undo log, and JSON patches (`JSON_Patches/`) |
-| 🐍 **Python Console, BinaryView API, .bndb Cache, Micro-IL, CFG/HTML & Pseudo-C** | **Hex Editor options 9–10:** a Binary Ninja-style mini-engine — `BinaryView` / `Function` / `BasicBlock` / `AppBundle` object model, `LC_FUNCTION_STARTS` indexing, `__objc_classlist` parsing (classes, `-`/`+` methods, `IMP`, `ivars`, relative lists via `__objc_methname`) & **Swift metadata (`__swift5_types`)**, **native `@selector(...)` resolution**, **SQLite `.bndb` analysis cache** (`BNDB_Cache/`, `save_db()`, `rename()`, `comment()`, `analyze_types()`), **SSA Micro-IL (`fn.il()`)**, **structured `Pseudo-C / Pseudo-ObjC` decompiler (`fn.pseudo()`)** with internal-branch guard, FP struct return propagation (`CGRect`/`CGSize`/`CGPoint`), dominators, `while` loops & `switch`/jump-table recovery, **interactive tabbed `Graph` / `Pseudo-C` HTML/SVG viewer (`fn.graph_html()`)** with drag-to-pan, click-to-copy VA, syntax-highlighted code & `Copy` button, built-in **ARM64 assembler** (`bv.asm` / `bv.patch_asm`), and `.py` plugin runner from `Scripts/` |
+| 🔧 **Hex Patcher, ARM64 Disassembler, Demangler, Recon & XREFs** | **Interactive folder browser & recursive search (`15 → 3`)**, HEX/string/mask search & replace, case-insensitive search, semantic string cards, `VA ↔ Offset` calculator, **ARM64 Quick Patcher** (`RET`, `NOP`, `BOOL`, `INT32/64`, `FLOAT32/64`, `B <VA>`), **expanded Pure-Python ARM64 Disassembler** (FP/SIMD `LDUR`/`STUR`, `LDNP`/`STNP`, FP math/conversions, `CCMP`/`CCMN`, variable shifts, `SMADDL`/`UMADDL`/`SMULH`/`UMULH`, `CLZ`/`REV*`/`RBIT`/`EXTR`, `arm64e` PAC, `DSB`/`DMB`/`ISB`, `MRS TPIDR*`), **upgraded C++ & Swift 5 Demangler** (fixed `std::`, template `self.subs`, RTTI/vtable, thunks, Swift 5 structural parser with generics & metadata tags), **Recon** (`LC_SYMTAB`, `__stubs`/`__got` + `LC_DYLD_CHAINED_FIXUPS` & `LC_DYLD_INFO`, ObjC, **`__objc_methname`**, `__cstring`), **XREFs scanner** (direct, indirect via `__objc_selrefs`/`__cfstring`/`__got`, and **`@selector(...)`**), undo log, and JSON patches (`JSON_Patches/`) · **Full SIMD/NEON vector decoding** |
+| 🐍 **Python Console, BinaryView API, .bndb Cache, Micro-IL, CFG/HTML & Pseudo-C** | **Hex Editor options 9–10:** a Binary Ninja-style mini-engine — `BinaryView` / `Function` / `BasicBlock` / `AppBundle` object model, `LC_FUNCTION_STARTS` indexing, `__objc_classlist` parsing (classes, `-`/`+` methods, `IMP`, `ivars`, relative lists via `__objc_methname`) & **Swift metadata (`__swift5_types`)**, **native `@selector(...)` resolution**, **SQLite `.bndb` analysis cache** (`BNDB_Cache/`, `save_db()`, `rename()`, `comment()`, `analyze_types()`), **SSA Micro-IL (`fn.il()`)**, **structured `Pseudo-C / Pseudo-ObjC` decompiler (`fn.pseudo()`)** with internal-branch guard, FP struct return propagation (`CGRect`/`CGSize`/`CGPoint`), dominators, `while` loops & `switch`/jump-table recovery, **interactive tabbed `Graph` / `Pseudo-C` HTML/SVG viewer (`fn.graph_html()`)** with drag-to-pan, click-to-copy VA, syntax-highlighted code & `Copy` button, built-in **ARM64 assembler** (`bv.asm` / `bv.patch_asm`), and `.py` plugin runner from `Scripts/`, iterative callgraph type analysis, **IDA Pro / Binary Ninja / Ghidra exporters** and **Frida hook generator** |
 | 📁 **File Manager** | Browse `.app` directories, wildcard file search, plist/JSON/text editing, advanced Mach-O Tools (1–11), change tracking, auto-rollback on invalid binary structure |
 | 🗄️ **SQLite Database Editor** | Built-in editor for `.db`, `.sqlite`, `.sqlite3`: auto schema reading, hidden system tables, `sqlite_master` (`PRAGMA writable_schema = ON`), vertical/horizontal table views, cell-level editing, custom SQL queries, auto-backup, rollback, and WAL checkpointing |
 | 🌐 **Wi-Fi Web Transfer** | Built-in secure HTTP/1.1 server (`web_transfer.py`) for uploading files up to 5 GB to iPhone via browser with PIN auth, brute-force protection, IP blacklist (`IPA_Patcher_Logs/`), and bilingual web UI |
@@ -142,6 +148,7 @@ The script fully supports `.tipa` packages for TrollStore, which require special
   - `UIFileSharingEnabled: true` — enables File Sharing
   - `LSSupportsOpeningDocumentsInPlace: true` — enables opening documents in place
 - **Automatic Ad-Hoc Signing (XML + DER) before packing:** before packing `.tipa`, the script offers to run the built-in `adhoc_sign_binary()` on the main executable and all `.dylib` / `.framework` / `.appex` files inside `.app`, embedding the prepared `entitlements.plist` into both XML (`-5`) and ASN.1 DER (`-7`) slots (skipped if already signed via option `21 → 4`).
+- **Full Bundle Ad-Hoc Signing (mini-ldid):** the engine also generates `_CodeSignature/CodeResources`, computes Special Slots (-1, -2, -3, -5, -7) and sets dynamic `execSegFlags`.
 - **Uncompressed packing (`ZIP_STORED`)** — TrollStore requires uncompressed `.tipa` archives for fast installation. The script detects the format and applies the proper packaging method automatically.
 - **Auto-detection & live format switching** — detects `.tipa` / `.ipa` by extension at every stage (unpack, edit, pack, install); switch between IPA and TIPA on the fly via menu option **19**.
 - **TrollStore Installation** — after building `.tipa`, the script offers to open the Share Sheet; in Pythonista on iOS, select TrollStore from the system "Open In" sheet.
@@ -199,6 +206,13 @@ The script fully supports `.tipa` packages for TrollStore, which require special
        (Optional for .tipa) Ad-Hoc Sign (XML + DER) all Mach-Os in .app
                                │
                                ▼
+       Final Bundle Ad-Hoc Signing (mini-ldid)
+       · All nested Mach-O binaries (.dylib, .framework, .appex) signed
+       · _CodeSignature/CodeResources generated (SHA-1 + SHA-256)
+       · Main binary signed with Slots -1 (Info.plist), -3 (CodeResources),
+         -2 (Reqs), -5 (XML), -7 (DER), TeamID, dynamic execSegFlags
+                               │
+                               ▼
               Repack → AppName_v1.0_tweaked_icon_patched.ipa/.tipa
                                │
                                ▼
@@ -233,9 +247,9 @@ ipa_patcher/
 │
 ├── core/                   # CORE — all IPA/TIPA patching logic
 │   ├── __init__.py
-│   ├── constants.py        # Mach-O constants (MH_PIE, DYLIB_CMD_TYPES, LC_*, FAT64), limits, VERSION
+│   ├── constants.py        # Mach-O constants (MH_PIE, DYLIB_CMD_TYPES, LC_*, FAT64), limits, VERSION, CSSLOT_*
 │   ├── macho.py            # Mach-O/FAT64 parser, LOAD/WEAK/REEXPORT/UPWARD, RPATH, ASLR (32-bit guard), Strip,
-│   │                       patch_min_os_version (LC_BUILD_VERSION), Ad-Hoc signing (XML + ASN.1 DER)
+│   │                       patch_min_os_version (LC_BUILD_VERSION), Ad-Hoc signing (XML + ASN.1 DER; Special Slots)
 │   ├── substrate.py        # Relinks Substrate/ElleKit dependencies to sb.dylib, scans suspicious calls
 │   ├── tweak_injector.py   # Multi-tweak injector, deb/ar/tar extractor, .appex selector, dependency resolver
 │   ├── tweak_remover.py    # Deep analysis & removal of injected tweaks
@@ -244,7 +258,8 @@ ipa_patcher/
 │   ├── entitlements.py     # entitlements.plist generator (incl. TrollStore flags), mobileprovision & binary extractor
 │   ├── advanced_patches.py # Lower iOS (Plist + Mach-O), remove plugins, Watch & URL schemes
 │   ├── patch_strings.py    # In-place binary C-string patcher via mmap
-│   ├── signature.py        # Signature & foreign artifact cleaner, Share Sheet integration
+│   ├── signature.py        # Signature & foreign artifact cleaner, Share Sheet integration,
+│   │                       full bundle Ad-Hoc signer (sign_bundle_adhoc), CodeResources generator
 │   └── ipa_utils.py        # Streaming IPA/TIPA pack/unpack, multi-tweak picker & mobile file selectors
 │
 ├── file_explorer/          # FILE MANAGER & DATABASES
@@ -276,14 +291,15 @@ ipa_patcher/
 │   │   ├── __init__.py
 │   │   ├── macho.py        # Mach-O analyzer: VA ↔ Offset, LC_SYMTAB, __stubs/__got (Chained Fixups & dyld_info),
 │   │   │                   __objc_classlist (classes/methods/ivars), __objc_methname, __swift5_types, CSTR, XREFs
-│   │   ├── arm64_disasm.py # Pure-Python ARM64 (AArch64) & arm64e disassembler (FP/SIMD, CCMP, PAC, TLS)
+│   │   ├── arm64_disasm.py # Pure-Python ARM64 (AArch64) & arm64e disassembler (FP/SIMD, CCMP, PAC, TLS, full NEON)
 │   │   ├── demangler.py    # Upgraded Pure-Python C++ (_CppParser) & Swift 5 (_SwiftParser) demangler
 │   │   └── search.py       # Wildcard/mask search (MaskSearcher)
 │   │
 │   ├── scripting/          # Scripting, Decompiler & Analysis Engine (Mini Binary Ninja)
 │   │   ├── __init__.py
 │   │   ├── binary_view.py  # BinaryView (.bndb cache, @selector(...) resolver), Function, BasicBlock,
-│   │   │                   AppBundle, ARM64 assembler (asm/patch_asm), Python console & .py plugin runner
+│   │   │                   AppBundle, ARM64 assembler (asm/patch_asm), Python console & .py plugin runner,
+│   │                   callgraph type analysis, IDA/Binja/Ghidra/Frida exporters
 │   │   └── decompiler.py   # SSA MicroDecompiler (internal B guard, FP struct ret propagation, Micro-IL,
 │   │                       Pseudo-C, tabbed Graph/Pseudo-C interactive HTML/SVG viewer)
 │   │
@@ -309,7 +325,7 @@ Workspace directory `~/Documents/IPA_Workspace/`:
 - `Backups/` — binary backups and `Backups_info_plist/`
 - `Logs_patcher/` — `patcher.log`
 - `Scripts/` — custom `.py` plugins for `BinaryView`
-- `BNDB_Cache/` — SQLite `.bndb` analysis cache (symbols, `METH` strings, types, user renames & comments)
+- `BNDB_Cache/` — SQLite `.bndb` analysis cache (symbols, `METH` strings, types, user renames & comments), IDA Pro scripts (`*_ida.py`), Binary Ninja scripts (`*_binja.py`) and Ghidra scripts (`*_ghidra.py`)
 - `Temp_ipa/` — temporary extraction folder in Pythonista (auto-deleted on exit; outside Pythonista `./tmp` is used)
 - `config.json` — saved UI language
 
@@ -439,7 +455,7 @@ Logs of all operations are written to `~/Documents/IPA_Workspace/Logs_patcher/pa
 | 18 | Language / Язык | Instant UI language toggle between English and Russian |
 | 19 | Output format | Switch between standard `.ipa` and `.tipa` (TrollStore) on the fly |
 | 20 | Deep analyze & remove tweaks | Scans binaries for hooks, selectively removes injected tweaks, orphan substrates, and associated files |
-| 21 | Mach-O patches | Shows main binary status **plus count of signed `.appex` and other Mach-O files**: **remove ASLR (`MH_PIE`, 32-bit only)**, **Strip signature (`LC_CODE_SIGNATURE`) on main binary, `.appex` only, or all Mach-O inside `.app`**, **Ad-Hoc sign (XML + DER entitlements)** on main binary or entire `.app` |
+| 21 | Mach-O patches | Shows main binary status **plus count of signed `.appex` and other Mach-O files**: **remove ASLR (`MH_PIE`, 32-bit only)**, **Strip signature (`LC_CODE_SIGNATURE`) on main binary, `.appex` only, or all Mach-O inside `.app`**, **Ad-Hoc sign (XML + DER entitlements)** on main binary or entire `.app` (`21 → 4`: single binary only, or full bundle with `CodeResources`) |
 | 0 | Exit without saving | Exits without saving (displays summary and asks confirmation if changes were made) |
 
 Before building, the script always prints a **full summary of changes** and asks for final confirmation.
@@ -548,6 +564,65 @@ Menu option `20` (`core/tweak_remover.py`) is the reverse of tweak injection: cl
 
 -----
 
+## ✍️ Full Bundle Ad-Hoc Signing (mini-ldid) & Special Slots
+
+The built-in pure-Python **mini-ldid** implementation (`core/macho.py` & `core/signature.py`) provides complete Apple-compliant Ad-Hoc code signing without requiring C++ binaries, OpenSSL CLI, or external tools.
+
+### 1. Special Slots Architecture in `CodeDirectory`
+
+The engine builds a compliant `CS_CodeDirectory` (version `0x20400`, `CS_ADHOC = 0x2`) with 4 KB page hashing and populates all standard negative special slots preceding the code slots:
+
+$$\text{Offset in Memory} = \text{hashOffset} - (\text{Slot Number} \times \text{hashSize})$$
+
+```text
+[Slot -7]  0xFADE7172  DER Entitlements (Apple CoreEntitlements v1 ASN.1 DER container)
+[Slot -6]  0x00000000  Reserved / DMG RepSpecific (Null)
+[Slot -5]  0xFADE7171  XML Entitlements (Classic plist dictionary)
+[Slot -4]  0x00000000  Application Specific (Null)
+[Slot -3]  0x00000003  Resource Directory (SHA-256 digest of _CodeSignature/CodeResources)
+[Slot -2]  0xFADE0C01  Requirements Blob (SHA-256 digest of Designated Requirements)
+[Slot -1]  0x00000001  Info.plist Slot (SHA-256 digest of Info.plist)
+───────────────────────────────────────────────────────────────────────────────────────
+[Slot  0]  hashOffset  Page 0 Code Slot (SHA-256 digest of bytes 0x0000..0x0FFF)
+[Slot +1]              Page 1 Code Slot (SHA-256 digest of bytes 0x1000..0x1FFF)
+```
+
+### 2. Dual CodeDirectory Support (`CSSLOT_ALTERNATE`)
+
+When signing binaries, the engine can construct two complete CodeDirectories inside a single `CS_SuperBlob`:
+- **Slot 0 (`CSSLOT_CODEDIRECTORY`):** Primary modern **SHA-256** CodeDirectory (`hashType = 2`, `hashSize = 32`).
+- **Slot 0x1000 (`CSSLOT_ALTERNATE`):** Secondary legacy **SHA-1** CodeDirectory (`hashType = 1`, `hashSize = 20`) ensuring backward compatibility with older verification engines.
+
+### 3. Dynamic `execSegFlags`, `execSegBase/Limit` & `TeamID`
+
+- **Dynamic `execSegFlags`:** automatically scans the entitlements dictionary and applies kernel execution flags:
+  - `get-task-allow` / `run-unsigned-code` $\rightarrow$ `0x010` (`kSecCodeExecSegAllowUnsigned`)
+  - `com.apple.private.cs.debugger` $\rightarrow$ `0x020` (`kSecCodeExecSegDebugger`)
+  - `dynamic-codesigning` $\rightarrow$ `0x040` (`kSecCodeExecSegJit`)
+  - `com.apple.private.skip-library-validation` $\rightarrow$ `0x080` (`kSecCodeExecSegSkipLibraryVal`)
+  - `com.apple.private.amfi.can-load-cdhash` $\rightarrow$ `0x100`
+  - `com.apple.private.amfi.can-execute-cdhash` $\rightarrow$ `0x200`
+- **Precise `execSegBase` / `execSegLimit`:** scans all Mach-O segments matching `(initprot & 4) != 0` to accurately bound all executable segments rather than guessing by segment name.
+- **Embedded `TeamID`:** sets `teamIDOffset` and writes the null-terminated Team ID string into the header when present in provisioning profiles or entitlements.
+
+### 4. Manifest Generation (`_CodeSignature/CodeResources`)
+
+`generate_code_resources(app_dir)` builds an Apple-compliant XML plist manifest:
+- Traverses all bundle files and computes both **SHA-1** (`files`) and **SHA-256** (`files2`).
+- Handles symbolic links (`symlink` key).
+- Evaluates evaluation rules: `rules` and `rules2` (including weights, omissions for `.DS_Store`, `PkgInfo`, and `dSYM` folders, and optional tags for `.lproj` localizations).
+- Skips nested signed bundles (`.framework`, `.appex`) to preserve hierarchical integrity.
+
+### 5. Signing Modes in Menu `21 → 4`
+
+Menu option `21 → 4` offers two dedicated operational modes:
+1. **Single binary only:** quickly signs only the target Mach-O file in 0.1 seconds without computing full bundle resources — ideal for iterative patch testing.
+2. **Full bundle:** signs all 60+ embedded binaries, generates `_CodeSignature/CodeResources`, and signs the main executable with slots `-1` and `-3`.
+
+**Clean Build Sequencing:** during package assembly (option **9**), old signature files are stripped *before* final modifications, while bundle signing occurs *immediately before archiving*, guaranteeing that `_CodeSignature/CodeResources` remains intact inside the final `.ipa` or `.tipa`.
+
+-----
+
 ## 🔬 Mach-O Patches: ASLR, Strip & Ad-Hoc Signing (mini-ldid)
 
 Menu option `21` (and options `9`, `10`, `11` inside File Manager's `Mach-O Tools`) brings `optool` and `ldid`-level operations directly on-device without a compiler:
@@ -568,6 +643,40 @@ Menu option `21` (and options `9`, `10`, `11` inside File Manager's `Mach-O Tool
      * Slot `-5` (`0xFADE7171`) — classic XML plist.
      * Slot `-7` (`0xFADE7172`) — binary **ASN.1 DER** container (`0x70` / `0xB0` with sorted keys) expected by modern iOS 15–18+.
    * Menu `21 → 4` supports batch Ad-Hoc signing of all `.dylib`, `.framework`, and `.appex` binaries inside `.app` with symlink skipping and `realpath` deduplication so framework binaries are never signed twice.
+   * `21 → 4` also offers a **single binary** mode and a **full bundle** mode (see [Signing Modes](#-full-bundle-ad-hoc-signing-mini-ldid--special-slots)).
+
+-----
+
+## 🖥️ Desktop Reverse Engineering Interop: IDA, Binary Ninja, Ghidra & Frida
+
+IPA Patcher Lite serves as a rapid on-device mobile triage scout. Annotations made on your iPhone can be exported directly into desktop reverse engineering suites:
+
+```text
+  [ iPhone / iPad: IPA Patcher Lite ]
+                  │
+  ├── bv.rename(va, "checkLicense")
+  ├── bv.comment(va, "Lifting DRM check")
+  ├── bv.analyze_types(1000)
+  └── bv.save_db()  ──→  Saves to BNDB_Cache/
+                  │
+        ┌─────────┴─────────┐
+        ▼                   ▼
+ [ Desktop Exporters ]  [ Frida Hook Generator ]
+  ├── export_ida_py()    └── gen_frida_hook(target)
+  ├── export_binja_py()
+  └── export_ghidra_py()
+```
+
+### 1. Exporters API
+
+Run inside the Python Console (`15 → 7 → 9`):
+
+- **`bv.export_ida_py()`** — generates an IDA Pro Python script applying all user renames via `idc.set_name()` and comments/inferred types via `idc.set_cmt()`. Run via **File → Script file...** (`Alt + F7`) in IDA.
+- **`bv.export_binja_py()`** — generates a Binary Ninja Python script using `bv.define_user_symbol()` and `func.set_comment_at()` / `bv.set_comment_at()`, triggering `bv.update_analysis()`. Run via **File → Run Script...** or paste into the Binary Ninja console.
+- **`bv.export_ghidra_py()`** — generates a Ghidra script mapping labels via `st.createLabel()` and comments via `listing.setComment()`. Run via the Ghidra Script Manager.
+- **`bv.gen_frida_hook(target)`** — generates a ready-to-use Frida JavaScript snippet:
+  - For Objective-C methods: attaches to `method.implementation` using `ObjC.classes[...]['...']`.
+  - For native C/C++ functions: computes the relative offset from `__TEXT` and attaches via `Process.getModuleByName(...).base.add(...)`.
 
 -----
 
@@ -679,6 +788,11 @@ All files inside `.app` (main executable, `Assets.car`, frameworks, etc.) are ac
   - Core AArch64 integer & control flow: `B`/`BL`/`B.cond`/`CBZ`/`CBNZ`/`TBZ`/`TBNZ`/`BR`/`BLR`/`RET`/`RETAA`/`RETAB`, `ADRP`/`ADR`, `MOV`/`MOVZ`/`MOVN`/`MOVK`, logical bitmask immediates (`AND`/`ORR`/`EOR`/`TST`), bitfields (`SBFM`/`UBFM`/`BFM`, `LSL`/`LSR`/`ASR`, `UXTB`/`UXTH`/`SXTB`/`SXTH`/`SXTW`, `UBFX`/`SBFX`/`BFI`), `ADD`/`SUB`/`CMP`/`CMN`, `MUL`/`MNEG`/`MADD`/`MSUB`/`UDIV`/`SDIV`, `CSEL`/`CSINC`/`CSINV`/`CSNEG`/`CSET`/`CSETM`, `SVC`/`BRK`/`NOP`, `STP`/`LDP` pairs — all without `capstone` or external dependencies.
   - **FP/SIMD memory & non-temporal pairs:** `LDUR`/`STUR` and pre/post-index `LDR`/`STR` for `B`/`H`/`S`/`D`/`Q` (`0x3B200000`), register-offset & literal loads, plus `LDNP`/`STNP` (GPR & FP).
   - **Scalar FP arithmetic & conversions:** `FMOV`, `FCMP`, `FADD`, `FSUB`, `FMUL`, `FDIV`, `FMAX`/`FMIN`, `FMAXNM`/`FMINNM`, `FNMUL`, `FABS`, `FNEG`, `FSQRT`, `FCVT`, `FRINTN`/`P`/`M`/`Z`/`A`/`X`/`I`, `FMADD`/`FMSUB`/`FNMADD`/`FNMSUB`, `FCSEL`, and FP↔Int conversions (`SCVTF`/`UCVTF`, `FCVTZS`/`FCVTZU`, `FCVTNS`/`NU`, `FCVTPS`/`PU`, `FCVTMS`/`MU`, `FCVTAS`/`AU`).
+  - **Full SIMD / NEON vector decoding:**
+      - Vector arithmetic: `FADD`, `FSUB`, `FMUL`, `FDIV`, `FMLA`, `FMLS`, `FCMEQ`, `FCMGE`, `FCMGT`.
+      - Vector integer & logic: `ADD`, `SUB`, `MUL`, `AND`, `ORR`, `EOR`, `BIC`, `ORN`, `BSL`, `BIT`, `BIF`.
+      - Vector structural manipulation: `DUP` (element/general), `INS`, `UMOV`, `SMOV`, `MOVI`, vector `FMOV`.
+      - Two-register vector operations: `CNT`, `NOT`, `ABS`, `NEG`, `FABS`, `FNEG`, `FSQRT`, `REV64`, `REV32`, `REV16`.
   - **Conditional compare:** `CCMP` / `CCMN` (immediate & register).
   - **Variable shifts & 64-bit widening/high multiply:** `LSL`/`LSR`/`ASR`/`ROR` (register shifts), `SMADDL`/`SMSUBL`/`SMULL`/`SMNEGL`, `UMADDL`/`UMSUBL`/`UMULL`/`UMNEGL`, `SMULH`/`UMULH`.
   - **Bit manipulation & extract:** `CLZ`, `CLS`, `RBIT`, `REV`, `REV16`, `REV32`, `EXTR`, `ROR` (immediate).
@@ -735,6 +849,8 @@ Inside the Hex Editor (`15 → 7`), options **9 (`Python Console`)** and **10 (`
     - `bv.save_db()` / `bv.clear_db()` — saves/clears cached symbols, strings, ObjC classes, Swift types, inferred return types, and user edits on disk for instant reloading.
     - `bv.rename(target, new_name)` / `bv.comment(target, text)` — persistently renames functions/addresses and attaches comments stored in `.bndb`.
     - `bv.analyze_types(limit=300)` — runs interprocedural return-type propagation across indexed functions to enrich call-site typing during decompilation.
+    - `bv.analyze_types(limit, rounds)` — iterative callgraph-driven type analysis.
+  - **Desktop exporters & Frida:** `bv.export_ida_py()`, `bv.export_binja_py()`, `bv.export_ghidra_py()`, `bv.gen_frida_hook(target)`.
 - **`Function` & `BasicBlock` (`decompiler.py`):**
   - `fn.cfg()` — builds the Control Flow Graph (including conditional branches and `switch`/jump-tables), splits the function into `BasicBlock` nodes with `preds` and `succs` edges, and prints the graph to console.
   - `fn.il(hide_arc=True)` — prints **SSA Micro-IL**: Static Single Assignment intermediate representation with `phi` nodes, liveness analysis, expression folding, and optional ARC noise suppression (`_objc_retain*`, `_objc_release`, `_objc_autorelease*`).
@@ -760,6 +876,11 @@ Inside the Hex Editor (`15 → 7`), options **9 (`Python Console`)** and **10 (`
 >>> [s for s in bv.symbols() if s['name'].startswith(('__Z', '_Z'))][:10]
 >>> [s for s in bv.symbols() if s['name'].startswith(('_$s', '$s', '_$S', '$S'))][:10]
 >>> bv.analyze_types(300)
+>>> bv.analyze_types(1000)
+>>> bv.export_ida_py()
+>>> bv.export_binja_py()
+>>> bv.export_ghidra_py()
+>>> bv.gen_frida_hook('-[MWPhotoBrowser viewDidLoad]')
 >>> bv.func_at('-[MWPhotoBrowser frameForPagingScrollView]').cfg()
 >>> bv.func_at('-[MWPhotoBrowser viewDidLoad]').il()
 >>> bv.func_at('-[MWPhotoBrowser viewDidLoad]').pseudo()
@@ -926,7 +1047,7 @@ All binary parsing and patching is implemented manually via `struct` with zero t
 - **`inject_rpath` / `has_rpath` / `get_rpaths`** — reads, checks, and injects `LC_RPATH` entries.
 - **`remove_aslr` / `is_aslr_enabled`** — checks and clears `MH_PIE` (blocked on 64-bit/universal binaries).
 - **`strip_code_signature` / `has_code_signature`** — strips `LC_CODE_SIGNATURE`, safely truncates the binary tail, updates `__LINKEDIT`, and repacks FAT/FAT64.
-- **`adhoc_sign_binary`** — pure-Python Ad-Hoc signer (`CS_CodeDirectory` v`0x20400`, SHA-256, XML slot `-5` & ASN.1 DER slot `-7`).
+- **`adhoc_sign_binary`** — pure-Python Ad-Hoc signer (`CS_CodeDirectory` v`0x20400`, SHA-256, XML slot `-5` & ASN.1 DER slot `-7`). Supports special slots -1/-2/-3, an alternate CodeDirectory, `TeamID` and dynamic `execSegFlags`.
 - **`patch_min_os_version`** — updates minimum iOS deployment target inside `LC_BUILD_VERSION` and `LC_VERSION_MIN_IPHONEOS`.
 - **`inject_code_signature`** — low-level `LC_CODE_SIGNATURE` writer.
 - **`extract_entitlements_from_binary`** — extracts embedded entitlements and Team ID from `LC_CODE_SIGNATURE`.
@@ -951,6 +1072,8 @@ All binary parsing and patching is implemented manually via `struct` with zero t
 
 Signature files are stripped recursively across `.app`, nested `.appex` plugins, and frameworks. Temp cleanup executes in `finally`.
 
+**Build order:** during packaging (option **9**) old signature files are stripped first, and bundle signing runs immediately before archiving, so the new `_CodeSignature/CodeResources` stays inside the final `.ipa` / `.tipa`.
+
 -----
 
 ## 📲 Installing via SideStore / AltStore / TrollStore
@@ -958,7 +1081,7 @@ Signature files are stripped recursively across `.app`, nested `.appex` plugins,
 After a successful build, the script offers direct installation options:
 
 - **For `.ipa` in Pythonista on iOS/iPadOS** — opens the native **Share Sheet** (`console.open_in`); pick **SideStore** or **AltStore** to re-sign and install.
-- **For `.tipa`** — offers built-in Ad-Hoc signing (XML + DER) of all Mach-Os before packing, then opens the Share Sheet to install via **TrollStore**.
+- **For `.tipa`** — offers built-in Ad-Hoc signing (XML + DER) of all Mach-Os before packing, then opens the Share Sheet to install via **TrollStore**. The signer also creates `_CodeSignature/CodeResources`.
 - No custom certificates or provisioning profiles are needed — signing is handled either by your sideloading app or by the built-in Ad-Hoc signer for TrollStore.
 - On other platforms (a-Shell mini, macOS, Linux, Windows), the script saves the output to `~/Documents/IPA_Workspace/Patched_ipa/` for manual installation.
 
@@ -1002,7 +1125,10 @@ In Objective-C, methods are dispatched dynamically via `objc_msgSend` / selector
 A built-in safety guard blocks `MH_PIE` removal on 64-bit and universal binaries because ARM64 `dyld` and the XNU kernel refuse to launch non-PIE binaries. ASLR removal is intended strictly for legacy 32-bit apps.
 
 **Does Ad-Hoc signing work without `ldid`?**
-Yes. Built into option `21` (and `Mach-O Tools` #`11`), `adhoc_sign_binary()` is written in pure Python and generates a complete `CS_CodeDirectory` (SHA-256) with both XML (`-5`) and ASN.1 DER (`-7`) entitlements. When packing `.tipa`, the script also offers to Ad-Hoc sign all Mach-O binaries automatically.
+Yes. Built into option `21` (and `Mach-O Tools` #`11`), `adhoc_sign_binary()` is written in pure Python and generates a complete `CS_CodeDirectory` (SHA-256) with both XML (`-5`) and ASN.1 DER (`-7`) entitlements. When packing `.tipa`, the script also offers to Ad-Hoc sign all Mach-O binaries automatically. Full bundle mode also writes `_CodeSignature/CodeResources` (SHA-1 and SHA-256), special slots (-1, -2, -3, -5, -7) and dynamic execution flags.
+
+**How do I export annotations to desktop disassemblers?**
+Inside the Python Console (`15 → 7 → 9`), call `bv.export_ida_py()`, `bv.export_binja_py()`, or `bv.export_ghidra_py()`. The generated scripts are stored in `BNDB_Cache/` and can be loaded directly into IDA Pro, Binary Ninja, or Ghidra.
 
 **Why did tweak injection fail?**
 Likely reasons: insufficient Mach-O header space, unsupported 32-bit-only architecture, or a FairPlay-encrypted App Store binary. Try option `16` (Thin binary) to strip 32-bit slices and free up header space.
@@ -1039,7 +1165,7 @@ Yes, all patching features work identically for both formats; only packing compr
 - Supported platforms:
   - **iOS / iPadOS:** [Pythonista 3](https://apps.apple.com/app/pythonista-3/id1085978097) or [a-Shell / a-Shell mini](https://apps.apple.com/app/a-shell-mini/id1543537943)
   - **macOS / Linux / Windows:** standard Python 3
-- Python standard library only (`sqlite3`, `zipfile`, `plistlib`, `struct`, `shutil`, `tempfile`, `ctypes`, `mmap`, `tarfile`, `hashlib`, `http.server`, `code`, `dataclasses`, `bisect`, `array`, `html`, `json`, `math`, `fnmatch`); archive, Mach-O, Ad-Hoc signing, ARM64/`arm64e` disassembler & assembler, C++/Swift 5 demangler, `BinaryView` (`.bndb` / `Micro-IL` / tabbed `Graph`+`Pseudo-C` HTML viewer), XREFs, plist, SQLite editor, and Zstandard modules are built-in (Zero-pip)
+- Python standard library only (`sqlite3`, `zipfile`, `plistlib`, `struct`, `shutil`, `tempfile`, `ctypes`, `mmap`, `tarfile`, `hashlib`, `http.server`, `code`, `dataclasses`, `bisect`, `array`, `html`, `json`, `math`, `fnmatch`); archive, Mach-O, Ad-Hoc signing, ARM64/`arm64e` disassembler & assembler, C++/Swift 5 demangler, `BinaryView` (`.bndb` / `Micro-IL` / tabbed `Graph`+`Pseudo-C` HTML viewer), IDA/Binary Ninja/Ghidra exporters, Frida hook generator, XREFs, plist, SQLite editor, and Zstandard modules are built-in (Zero-pip)
 - **Pillow** (optional) — for high-quality icon resizing and optimization
 - On macOS/Linux: system `ar` utility for `.deb` (usually pre-installed; falls back to the built-in parser if absent)
 - For tweak injection: decrypted IPA/TIPA; `libsubstrate.dylib` / `libellekit.dylib` / custom substrate — optional
