@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import os
+import plistlib
 
 from utils import color_print, ask_input, ask_yes_no, log_message
 from core import (
@@ -22,6 +23,35 @@ def _tr(key, ru_text, en_text, **kwargs):
         tpl = ru_text if get_lang() == "ru" else en_text
         return tpl.format(**kwargs) if kwargs else tpl
     return val
+
+
+def _resolve_bundle_signing_context(file_path):
+    parent_dir = os.path.dirname(os.path.abspath(file_path))
+    info_path = os.path.join(parent_dir, "Info.plist")
+    if not os.path.isfile(info_path):
+        return None, None, False
+    try:
+        with open(info_path, "rb") as f:
+            pl = plistlib.load(f)
+        if not isinstance(pl, dict):
+            return None, None, False
+        exec_name = pl.get("CFBundleExecutable")
+        if not exec_name or os.path.basename(file_path) != exec_name:
+            return None, None, False
+        bundle_id = pl.get("CFBundleIdentifier")
+        ent_data = None
+        ent_path = os.path.join(parent_dir, "entitlements.plist")
+        if os.path.isfile(ent_path):
+            try:
+                with open(ent_path, "rb") as ef:
+                    loaded_ent = plistlib.load(ef)
+                if isinstance(loaded_ent, dict):
+                    ent_data = loaded_ent
+            except Exception:
+                pass
+        return bundle_id, ent_data, True
+    except Exception:
+        return None, None, False
 
 
 def parse_number_input(input_str: str, max_value: int) -> list:
@@ -572,7 +602,7 @@ def handle_macho_file(file_path: str) -> tuple:
                 color_print(
                     _tr(
                         "fe_mt_aslr_32bit_only",
-                        "[ПРЕДОХРАНИТЕЛЬ] Удаление ASLR (MH_PIE) заблокировано для 64-bit / универсальных бинарников! Работает только для 32-bit приложений.",
+                        "[ПРЕДОХРАНИТЕЛЬ] Удаление ASLR (MH_PIE) заблокировано для 64-bit / универсальных бинарников! Работает только для 32-bit приложений.",
                         "[SAFETY GUARD] ASLR (MH_PIE) removal is blocked for 64-bit / universal binaries! Only 32-bit apps are allowed."
                     ),
                     'red'
@@ -599,7 +629,7 @@ def handle_macho_file(file_path: str) -> tuple:
                 color_print(t("fe_mt_aslr_ok"), 'green')
                 modified = True
                 changes_summary.append({
-                    'type': 'macho_path_change',
+                    'type': 'macho_patch',
                     'old': 'ASLR: ON (MH_PIE)',
                     'new': 'ASLR: OFF'
                 })
@@ -630,7 +660,7 @@ def handle_macho_file(file_path: str) -> tuple:
                 color_print(t("fe_mt_sig_ok"), 'green')
                 modified = True
                 changes_summary.append({
-                    'type': 'macho_path_change',
+                    'type': 'macho_patch',
                     'old': 'LC_CODE_SIGNATURE',
                     'new': 'STRIPPED'
                 })
@@ -640,6 +670,9 @@ def handle_macho_file(file_path: str) -> tuple:
                 cleanup_old_backups(file_path, keep_latest=True)
 
         elif choice == "11":
+            bundle_id_ctx, ent_ctx, is_bundle_exec = _resolve_bundle_signing_context(file_path)
+            if ent_ctx is not None:
+                color_print(t("mo_adhoc_using_ent"), 'blue')
             if not ask_yes_no(t("fe_mt_adhoc_q"), default=True):
                 continue
             backup_info = backup_file(file_path)
@@ -647,7 +680,13 @@ def handle_macho_file(file_path: str) -> tuple:
                 color_print(t("fe_mt_bak_warn"), 'yellow')
                 if not ask_yes_no(t("fe_bak_continue_q"), default=False):
                     continue
-            if adhoc_sign_binary(file_path, preserve_entitlements=True):
+            if adhoc_sign_binary(
+                file_path,
+                identifier=bundle_id_ctx,
+                entitlements_data=ent_ctx,
+                preserve_entitlements=True,
+                include_sha1=True,
+            ):
                 if not is_valid_macho_binary(file_path):
                     color_print(t("fe_mt_corrupt_rb"), 'red')
                     if backup_info and rollback_after_failed_patch(file_path, backup_info.path):
@@ -658,9 +697,11 @@ def handle_macho_file(file_path: str) -> tuple:
                 color_print(t("fe_mt_adhoc_ok"), 'green')
                 modified = True
                 changes_summary.append({
-                    'type': 'macho_path_change',
+                    'type': 'macho_patch',
                     'old': 'Signature',
-                    'new': 'Ad-Hoc Signed (SHA-256)'
+                    'new': 'Ad-Hoc Signed (SHA-1 + SHA-256)',
+                    'is_adhoc': True,
+                    'is_bundle_exec': is_bundle_exec,
                 })
             else:
                 color_print(t("fe_mt_adhoc_err"), 'red')
