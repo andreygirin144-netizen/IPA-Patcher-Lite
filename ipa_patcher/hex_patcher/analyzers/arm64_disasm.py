@@ -107,6 +107,157 @@ def _clear_caller_saved_pages(pages: Dict[int, int]) -> None:
 
 class Arm64Disassembler:
     @staticmethod
+    def _disassemble_simd(insn: int) -> Optional[Tuple[str, str, str]]:
+        arr_int = {
+            (0, 0): "8B", (1, 0): "16B",
+            (0, 1): "4H", (1, 1): "8H",
+            (0, 2): "2S", (1, 2): "4S",
+            (1, 3): "2D",
+        }
+        arr_fp = {(0, 0): "2S", (1, 0): "4S", (1, 1): "2D"}
+
+        # SIMD Three Same (integer, logic, float)
+        if (insn & 0x9F200400) == 0x0E200400:
+            q = (insn >> 30) & 1
+            u = (insn >> 29) & 1
+            size = (insn >> 22) & 0x3
+            rm = (insn >> 16) & 0x1F
+            op = (insn >> 11) & 0x1F
+            rn = (insn >> 5) & 0x1F
+            rd = insn & 0x1F
+
+            if op == 0x03:
+                arr = "16B" if q else "8B"
+                logic_map = {
+                    (0, 0): "AND", (0, 1): "BIC", (0, 2): "ORR", (0, 3): "ORN",
+                    (1, 0): "EOR", (1, 1): "BSL", (1, 2): "BIT", (1, 3): "BIF",
+                }
+                mnem = logic_map.get((u, size))
+                if mnem:
+                    if mnem == "ORR" and rn == rm:
+                        return "MOV", f"V{rd}.{arr}, V{rn}.{arr}", ""
+                    return mnem, f"V{rd}.{arr}, V{rn}.{arr}, V{rm}.{arr}", ""
+
+            int_ops = {
+                (0, 0x10): "ADD", (1, 0x10): "SUB", (0, 0x13): "MUL",
+                (1, 0x11): "CMEQ", (0, 0x06): "CMGT", (0, 0x07): "CMGE",
+                (1, 0x06): "CMHI", (1, 0x07): "CMHS",
+            }
+            if (u, op) in int_ops and (q, size) in arr_int:
+                if op == 0x13 and size == 3:
+                    pass
+                else:
+                    arr = arr_int[(q, size)]
+                    return int_ops[(u, op)], f"V{rd}.{arr}, V{rn}.{arr}, V{rm}.{arr}", ""
+
+            sz = size & 1
+            bit23 = (size >> 1) & 1
+            fp_ops = {
+                (0, 0, 0x1A): "FADD", (0, 1, 0x1A): "FSUB",
+                (1, 0, 0x1B): "FMUL", (1, 0, 0x1F): "FDIV",
+                (0, 0, 0x19): "FMLA", (0, 1, 0x19): "FMLS",
+                (0, 0, 0x1C): "FCMEQ", (1, 0, 0x1C): "FCMGE", (1, 1, 0x1C): "FCMGT",
+            }
+            if (u, bit23, op) in fp_ops and (q, sz) in arr_fp:
+                arr = arr_fp[(q, sz)]
+                return fp_ops[(u, bit23, op)], f"V{rd}.{arr}, V{rn}.{arr}, V{rm}.{arr}", ""
+
+        # SIMD Copy (DUP, INS, SMOV, UMOV)
+        if (insn & 0x9FE08400) == 0x0E000400:
+            q = (insn >> 30) & 1
+            op = (insn >> 29) & 1
+            imm5 = (insn >> 16) & 0x1F
+            imm4 = (insn >> 11) & 0xF
+            rn = (insn >> 5) & 0x1F
+            rd = insn & 0x1F
+            if imm5:
+                tz = (imm5 & -imm5).bit_length() - 1
+                if tz <= 3:
+                    ts = ("B", "H", "S", "D")[tz]
+                    idx1 = imm5 >> (tz + 1)
+                    arr = arr_int.get((q, tz))
+                    if op == 0 and imm4 == 0 and arr:
+                        return "DUP", f"V{rd}.{arr}, V{rn}.{ts}[{idx1}]", ""
+                    if op == 0 and imm4 == 1 and arr:
+                        return "DUP", f"V{rd}.{arr}, {_reg(rn, tz == 3)}", ""
+                    if op == 0 and imm4 == 3 and q == 1:
+                        return "INS", f"V{rd}.{ts}[{idx1}], {_reg(rn, tz == 3)}", ""
+                    if op == 0 and imm4 == 5 and not (q == 1 and tz == 3) and not (q == 0 and tz == 2):
+                        return "SMOV", f"{_reg(rd, q == 1)}, V{rn}.{ts}[{idx1}]", ""
+                    if op == 0 and imm4 == 7 and ((q == 0 and tz < 3) or (q == 1 and tz == 3)):
+                        return "UMOV", f"{_reg(rd, q == 1 and tz == 3)}, V{rn}.{ts}[{idx1}]", ""
+                    if op == 1 and q == 1:
+                        idx2 = imm4 >> tz
+                        return "INS", f"V{rd}.{ts}[{idx1}], V{rn}.{ts}[{idx2}]", ""
+
+        # SIMD Modified Immediate (MOVI, vector FMOV, ORR, BIC)
+        if (insn & 0x9FF80400) == 0x0F000400:
+            q = (insn >> 30) & 1
+            op = (insn >> 29) & 1
+            abc = (insn >> 16) & 0x7
+            cmode = (insn >> 12) & 0xF
+            defgh = (insn >> 5) & 0x1F
+            rd = insn & 0x1F
+            imm8 = (abc << 5) | defgh
+
+            if cmode == 0xE:
+                if op == 0:
+                    return "MOVI", f"V{rd}.{'16B' if q else '8B'}, #0x{imm8:X}", ""
+                if op == 1 and q == 1:
+                    val64 = 0
+                    for b_i in range(8):
+                        if (imm8 >> b_i) & 1:
+                            val64 |= (0xFF << (b_i * 8))
+                    return "MOVI", f"V{rd}.2D, #0x{val64:016X}", ""
+            elif cmode == 0xF and (op == 0 or q == 1):
+                arr = "2D" if op else ("4S" if q else "2S")
+                return "FMOV", f"V{rd}.{arr}, #imm(0x{imm8:02X})", ""
+            elif (cmode & 0x9) == 0x1:
+                mnem = "BIC" if op else "ORR"
+                arr = "4S" if q else "2S"
+                sh = ((cmode >> 1) & 0x3) * 8
+                sh_s = f", LSL #{sh}" if sh else ""
+                return mnem, f"V{rd}.{arr}, #0x{imm8:X}{sh_s}", ""
+            elif (cmode & 0x8) == 0 and op == 0:
+                arr = "4S" if q else "2S"
+                sh = ((cmode >> 1) & 0x3) * 8
+                sh_s = f", LSL #{sh}" if sh else ""
+                return "MOVI", f"V{rd}.{arr}, #0x{imm8:X}{sh_s}", ""
+
+        # SIMD Two-Register Miscellaneous (CNT, NOT, REV, ABS, NEG, FABS, FNEG, FSQRT)
+        if (insn & 0x9F3E0C00) == 0x0E200800:
+            q = (insn >> 30) & 1
+            u = (insn >> 29) & 1
+            size = (insn >> 22) & 0x3
+            op = (insn >> 12) & 0x1F
+            rn = (insn >> 5) & 0x1F
+            rd = insn & 0x1F
+            arr = arr_int.get((q, size))
+            if arr:
+                if op == 0x05 and size == 0:
+                    return ("NOT" if u else "CNT"), f"V{rd}.{arr}, V{rn}.{arr}", ""
+                if op == 0x00 and u == 0 and size in (0, 1, 2):
+                    return "REV64", f"V{rd}.{arr}, V{rn}.{arr}", ""
+                if op == 0x00 and u == 1 and size in (0, 1):
+                    return "REV32", f"V{rd}.{arr}, V{rn}.{arr}", ""
+                if op == 0x01 and u == 0 and size == 0:
+                    return "REV16", f"V{rd}.{arr}, V{rn}.{arr}", ""
+                if op == 0x0B:
+                    return ("NEG" if u else "ABS"), f"V{rd}.{arr}, V{rn}.{arr}", ""
+            sz = size & 1
+            bit23 = (size >> 1) & 1
+            if (q, sz) in arr_fp:
+                farr = arr_fp[(q, sz)]
+                if (u, bit23, op) == (0, 1, 0x0F):
+                    return "FABS", f"V{rd}.{farr}, V{rn}.{farr}", ""
+                if (u, bit23, op) == (1, 1, 0x0F):
+                    return "FNEG", f"V{rd}.{farr}, V{rn}.{farr}", ""
+                if (u, bit23, op) == (1, 1, 0x1F):
+                    return "FSQRT", f"V{rd}.{farr}, V{rn}.{farr}", ""
+
+        return None
+
+    @staticmethod
     def disassemble_one(
         insn: int,
         va: int,
@@ -853,6 +1004,10 @@ class Arm64Disassembler:
             target = va + imm19
             if opc in (0, 1, 2):
                 return "LDR", f"{_vreg(rt, opc + 2)}, 0x{target:X}", ann.get(target, "")
+
+        simd = Arm64Disassembler._disassemble_simd(insn)
+        if simd is not None:
+            return simd
 
         return ".word", f"0x{insn:08X}", ""
 
