@@ -2,6 +2,10 @@
 import os
 import sys
 
+_CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _CURRENT_DIR not in sys.path:
+    sys.path.insert(0, _CURRENT_DIR)
+
 _PROJECT_MODULES = ('core', 'hex_patcher', 'file_explorer', 'icon_tools', 'utils', 'i18n')
 for _mod in list(sys.modules.keys()):
     if any(_mod == _p or _mod.startswith(_p + '.') for _p in _PROJECT_MODULES):
@@ -53,7 +57,14 @@ from core.plist_editor import (
     has_info_plist_backup,
     cleanup_info_plist_backup,
 )
-from core.signature import clean_signature_files, sign_app_bundle_with_path, open_tipa_with_trollstore, merge_tipa_entitlements
+from core.signature import (
+    clean_signature_files,
+    sign_app_bundle_with_path,
+    open_tipa_with_trollstore,
+    merge_tipa_entitlements,
+    sign_bundle_adhoc,
+    prepare_tipa_entitlements,
+)
 from core.macho import (
     is_ipa_encrypted,
     is_macho_binary,
@@ -562,6 +573,7 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                 changes["bundle_id"] = new_id
                 changes["bundle_old"] = old_id
                 modified = True
+                changes.pop("adhoc_signed", None)
                 color_print(t("bundle_changed"), 'green')
 
         elif choice == "5":
@@ -956,6 +968,14 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                 if fm_modified:
                     modified = True
                     changes["file_manager_changes"] = fm_changes
+                    main_exec_now = get_main_executable(app_dir, plist_data)
+                    main_base_now = os.path.basename(main_exec_now) if main_exec_now else None
+                    if main_base_now and any(
+                        ch.get("is_adhoc") and ch.get("file") == main_base_now
+                        for ch in (fm_changes or [])
+                    ):
+                        if changes.get("adhoc_signed") != "bundle":
+                            changes["adhoc_signed"] = "single"
                     color_print(t("fm_changes_saved"), 'green')
 
             else:
@@ -1168,6 +1188,8 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                             ctype = fm_change.get('type')
                             if ctype == 'macho_path_change':
                                 color_print(t("sum_fm_dep_chg", old=fm_change['old'], new=fm_change['new']), 'white')
+                            elif ctype == 'macho_patch':
+                                color_print(f"      - Mach-O ({fm_change.get('file', '?')}): {fm_change['old']} -> {fm_change['new']}", 'white')
                             elif ctype == 'macho_add_dependency':
                                 color_print(t("sum_fm_dep_add", path=fm_change['path']), 'white')
                             elif ctype == 'restored_backup':
@@ -1573,6 +1595,7 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                 color_print(t("ent_ok"), 'green')
                 changes["entitlements"] = True
                 modified = True
+                changes.pop("adhoc_signed", None)
             else:
                 color_print(t("ent_err"), 'red')
 
@@ -1881,6 +1904,7 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                 prepare_tipa_info_plist(plist_data, app_dir)
                 merge_tipa_entitlements(app_dir, silent=False)
                 modified = True
+                changes.pop("adhoc_signed", None)
                 color_print(t("fmt_switched_tipa"), 'green')
             else:
                 color_print(t("fmt_switched_ipa"), 'yellow')
@@ -2171,6 +2195,12 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                             )
 
             if mo_choice == "4":
+                if modified:
+                    try:
+                        save_plist(plist_data, info_plist_path)
+                    except Exception:
+                        pass
+
                 ent_data = None
                 ent_path = os.path.join(app_dir, "entitlements.plist")
                 if os.path.isfile(ent_path):
@@ -2184,31 +2214,69 @@ def edit_menu(plist_data, app_dir, script_dir, temp_dir, is_tipa=False):
                         pass
 
                 bundle_ident = plist_data.get("CFBundleIdentifier") or os.path.basename(main_exec)
-                if adhoc_sign_binary(main_exec, identifier=bundle_ident, entitlements_data=ent_data, preserve_entitlements=True):
-                    color_print(t("mo_adhoc_ok", name=os.path.basename(main_exec)), 'green')
-                    modified = True
-                    changes["adhoc_signed"] = True
 
-                    if ask_yes_no(t("mo_adhoc_all_q"), default=False):
-                        signed_extra = 0
-                        signed_reals = {main_real}
-                        for root, _, files in os.walk(app_dir):
-                            for fn in files:
-                                if fn.startswith("._"):
-                                    continue
-                                fp = os.path.join(root, fn)
-                                if os.path.islink(fp) or not os.path.isfile(fp):
-                                    continue
-                                rp = os.path.realpath(fp)
-                                if rp in signed_reals:
-                                    continue
-                                if is_macho_binary(fp):
-                                    signed_reals.add(rp)
-                                    if adhoc_sign_binary(fp, preserve_entitlements=True):
-                                        signed_extra += 1
-                        color_print(t("mo_adhoc_extra_ok", count=signed_extra), 'green')
+                color_print(
+                    _tr("mo_adhoc_mode_title", "\nВыберите режим Ad-Hoc подписи:", "\nSelect Ad-Hoc signing mode:"),
+                    'cyan'
+                )
+                print(_tr("mo_adhoc_mode_1", "  1) Только этот бинарник (быстро, без CodeResources)", "  1) Single binary only (fast, no CodeResources)"))
+                print(_tr("mo_adhoc_mode_2", "  2) Полный бандл (.app + все вложенные Mach-O + CodeResources)", "  2) Full bundle (.app + all nested Mach-O + CodeResources)"))
+                print(_tr("mo_adhoc_mode_0", "  0) Отмена", "  0) Cancel"))
+
+                sign_mode = ask_input(t("your_choice"), "1")
+                if sign_mode == "0":
+                    continue
+                elif sign_mode == "1":
+                    if adhoc_sign_binary(
+                        main_exec,
+                        identifier=bundle_ident,
+                        entitlements_data=ent_data,
+                        preserve_entitlements=True,
+                        include_sha1=True,
+                    ):
+                        color_print(
+                            _tr(
+                                "mo_adhoc_single_ok",
+                                f"[SUCCESS] Бинарник {os.path.basename(main_exec)} подписан (Ad-Hoc)!",
+                                f"[SUCCESS] Binary {os.path.basename(main_exec)} Ad-Hoc signed!"
+                            ),
+                            'green'
+                        )
+                        modified = True
+                        changes["adhoc_signed"] = "single"
+                    else:
+                        color_print(t("mo_adhoc_err"), 'red')
+                elif sign_mode == "2":
+                    color_print(
+                        _tr(
+                            "mo_adhoc_bundle_start",
+                            "[INFO] Выполняется полная бандл Ad-Hoc подпись (CodeResources + SHA-1/256 + slots)...",
+                            "[INFO] Performing full bundle Ad-Hoc signing (CodeResources + SHA-1/256 + slots)..."
+                        ),
+                        'blue'
+                    )
+                    clean_signature_files(app_dir)
+                    ok, n_sub = sign_bundle_adhoc(
+                        app_dir,
+                        bundle_id=bundle_ident,
+                        entitlements_data=ent_data,
+                        include_sha1=True,
+                    )
+                    if ok:
+                        color_print(
+                            _tr(
+                                "mo_adhoc_bundle_ok",
+                                f"[SUCCESS] Полная Ad-Hoc подпись бандла выполнена: {os.path.basename(main_exec)} (+{n_sub} вложенных Mach-O, CodeResources готов)!",
+                                f"[SUCCESS] Full Bundle Ad-Hoc Signed: {os.path.basename(main_exec)} (+{n_sub} nested Mach-O, CodeResources ready)!"
+                            ),
+                            'green'
+                        )
+                        modified = True
+                        changes["adhoc_signed"] = "bundle"
+                    else:
+                        color_print(t("mo_adhoc_err"), 'red')
                 else:
-                    color_print(t("mo_adhoc_err"), 'red')
+                    color_print(t("invalid_choice"), 'red')
 
         elif choice == "0":
             if modified:
@@ -2437,8 +2505,11 @@ def main():
                         ext_plist = os.path.join(root, ext_name, "Info.plist")
                         update_ext_bundle_id(ext_plist, original_bundle_id, new_bundle_id)
 
-        color_print(t("clean_sig_hdr"), 'red')
-        clean_signature_files(app_dir)
+        adhoc_mode = changes.get("adhoc_signed")
+
+        if adhoc_mode != "bundle":
+            color_print(t("clean_sig_hdr"), 'red')
+            clean_signature_files(app_dir)
 
         color_print(t("clean_dirs_hdr"), 'red')
         clean_non_standard_dirs(app_dir)
@@ -2473,49 +2544,61 @@ def main():
 
         cleanup_backups(app_dir)
 
-        if is_tipa:
-            if changes.get("adhoc_signed"):
+        if adhoc_mode == "bundle":
+            color_print(
+                _tr(
+                    "tipa_adhoc_bundle_already",
+                    "[INFO] Полная Ad-Hoc подпись бандла уже выполнена (пункт 21 -> 4 -> 2), повторная подпись пропущена.",
+                    "[INFO] Full bundle Ad-Hoc signing already performed (option 21 -> 4 -> 2), skipping."
+                ),
+                'green'
+            )
+        elif adhoc_mode == "single":
+            color_print(
+                _tr(
+                    "tipa_adhoc_single_already",
+                    "[INFO] Главный бинарник уже подписан (режим: только бинарник), полная подпись бандла пропущена.",
+                    "[INFO] Main binary already signed (single-binary mode), skipping full bundle signing."
+                ),
+                'green'
+            )
+        elif is_tipa and ask_yes_no(t("tipa_auto_adhoc_q"), default=True):
+            ent_data = None
+            ent_path = os.path.join(app_dir, "entitlements.plist")
+            if os.path.isfile(ent_path):
+                try:
+                    with open(ent_path, "rb") as ef:
+                        ent_data = plistlib.load(ef)
+                except Exception:
+                    pass
+
+            color_print(
+                _tr(
+                    "final_sign_start",
+                    "[INFO] Финальная подпись бандла перед упаковкой (CodeResources + бинарники)...",
+                    "[INFO] Final bundle signing before packing (CodeResources + binaries)..."
+                ),
+                'blue'
+            )
+            ok, n_sub = sign_bundle_adhoc(
+                app_dir,
+                bundle_id=new_bundle_id,
+                entitlements_data=ent_data,
+                include_sha1=True,
+            )
+            if ok:
                 color_print(
                     _tr(
-                        "tipa_adhoc_already",
-                        "[INFO] Ad-Hoc подпись уже выполнена (пункт 21 -> 4), повторная подпись пропущена.",
-                        "[INFO] Ad-Hoc signing already performed (option 21 -> 4), skipping prompt.",
+                        "final_sign_ok",
+                        f"[SUCCESS] Бандл успешно подписан (+{n_sub} вложенных Mach-O, CodeResources готов)!",
+                        f"[SUCCESS] Bundle signed successfully (+{n_sub} nested Mach-O, CodeResources ready)!"
                     ),
                     'green'
                 )
-            elif ask_yes_no(t("tipa_auto_adhoc_q"), default=True):
-                ent_data = None
-                ent_path = os.path.join(app_dir, "entitlements.plist")
-                if os.path.isfile(ent_path):
-                    try:
-                        with open(ent_path, "rb") as ef:
-                            loaded_ent = plistlib.load(ef)
-                        if isinstance(loaded_ent, dict):
-                            ent_data = loaded_ent
-                    except Exception:
-                        pass
+            else:
+                color_print(t("mo_adhoc_err"), 'red')
 
-                signed_cnt = 0
-                main_exec = get_main_executable(app_dir, updated_plist)
-                main_real = os.path.realpath(main_exec) if main_exec and os.path.isfile(main_exec) else None
-                if main_exec and is_macho_binary(main_exec):
-                    bundle_ident = new_bundle_id or os.path.basename(main_exec)
-                    if adhoc_sign_binary(main_exec, identifier=bundle_ident, entitlements_data=ent_data, preserve_entitlements=True):
-                        signed_cnt += 1
-
-                for root, _, files in os.walk(app_dir):
-                    for fn in files:
-                        if fn.startswith("._"):
-                            continue
-                        fp = os.path.join(root, fn)
-                        if main_real and os.path.realpath(fp) == main_real:
-                            continue
-                        if os.path.isfile(fp) and is_macho_binary(fp):
-                            if adhoc_sign_binary(fp, preserve_entitlements=True):
-                                signed_cnt += 1
-
-                color_print(t("tipa_auto_adhoc_ok", count=signed_cnt), 'green')
-
+        if is_tipa:
             color_print(t("pack_tipa_info"), 'yellow')
             pack_tipa_with_progress(temp_dir, output_path, delay=delay)
         else:
